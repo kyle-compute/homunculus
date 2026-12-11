@@ -8,11 +8,13 @@ and asked-vs-achieved completion checks.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import Field
 
-from .models import BaseVelocityLimits, BaseVelocityTarget, Model, ProfileBinding, RobotError
+from .models import BaseVelocityLimits, BaseVelocityTarget, Model, ProfileBinding, RobotError, Sample
 from .profiles import ActivityStatus, MotionJudge, Pose, Profile, Reading, _base_pose, _turn, measures, register
 
 # Minimum proportional deceleration horizon so tapering stays smooth even when brake_lead_s is 0.
@@ -238,6 +240,101 @@ def planar_move_command(
     return BaseVelocityTarget(frame_id=action.frame_id, forward_m_s=0.0, left_m_s=0.0, yaw_rate_rad_s=0.0), "braking"
 
 
+class MoveVector(Model):
+    forward_m: float
+    left_m: float
+    turn_rad: float
+
+
+class MeasuredRemaining(MoveVector):
+    status: Literal["measured"] = "measured"
+    frame_id: str
+    observation_id: str
+    distance_m: float = Field(ge=0)
+
+
+class UnknownRemaining(Model):
+    status: Literal["unknown"] = "unknown"
+    reason: str
+
+
+class MoveMeasurements(Model):
+    scope: Literal["whole_goal"] = "whole_goal"
+    start_observation_id: str
+    requested: MoveVector
+    posture: Literal["upright", "fallen", "unknown"]
+    diagnostics: dict[str, Any]
+    remaining: MeasuredRemaining | UnknownRemaining
+    next: Literal["complete", "recovery_required", "observe_before_retry", "recheck_clearance"]
+
+
+class StoppedMove(MoveMeasurements):
+    remaining: MeasuredRemaining
+    achieved: MoveVector
+    error: dict[str, float]
+    displacement: dict[str, str | float]
+
+
+def posture(values: Mapping[str, Any]) -> Literal["upright", "fallen", "unknown"]:
+    # A positive fall signal takes precedence if a controller supplies both conventions.
+    if values.get("upright") is False or values.get("fallen") is True:
+        return "fallen"
+    if values.get("upright") is True or values.get("fallen") is False:
+        return "upright"
+    return "unknown"
+
+
+@dataclass
+class MoveEvidence:
+    """Keep the dispatch frame and reject gaps that break the accumulated heading."""
+
+    start_observation_id: str
+    last: Sample
+    issue: str | None = None
+    fall_time_ns: str | None = None
+
+    def observe(
+        self, sample: Sample | None, *, execution_s: float, max_age_s: float, same_context: bool, stopped: bool = False
+    ) -> None:
+        if not same_context:
+            self.issue = "context_changed"
+            return
+        if sample is None or not sample.valid:
+            self.issue = self.issue or "feedback_lost"
+            return
+        if posture(sample.values) == "fallen" and self.fall_time_ns is None:
+            self.fall_time_ns = sample.capture_time_ns
+        if self.issue:
+            return
+        previous = self.last
+        if (
+            sample.clock_epoch != previous.clock_epoch
+            or sample.clock_id != previous.clock_id
+            or sample.source != previous.source
+            or sample.values.get("frame_id") != previous.values.get("frame_id")
+        ):
+            self.issue = "timeline_changed"
+            return
+        try:
+            capture = int(sample.capture_time_ns)
+            prior = int(previous.capture_time_ns)
+            pose = _base_pose(Reading(sample.values, capture / 1e9))
+            if not all(math.isfinite(v) for v in pose) or sample.values.get("localization_valid") is False:
+                self.issue = "invalid_pose"
+            elif capture < prior or capture > round(execution_s * 1e9):
+                self.issue = "timeline_changed"
+            elif (stopped and capture == prior) or execution_s - capture / 1e9 > max_age_s + 1e-9:
+                self.issue = "stale_feedback"
+            elif capture == prior and sample.values["positions"] != previous.values["positions"]:
+                self.issue = "inconsistent_pose"
+            elif math.isclose(abs(_turn(previous.values["positions"]["yaw_rad"], pose[2])), math.pi):
+                self.issue = "ambiguous_heading"
+        except KeyError, ValueError, TypeError, OverflowError:
+            self.issue = "invalid_pose"
+        if self.issue is None:
+            self.last = sample
+
+
 class PlanarMoveJudge(MotionJudge):
     """Closed-loop controller state and completion verdict for base.planar_move/1."""
 
@@ -258,8 +355,6 @@ class PlanarMoveJudge(MotionJudge):
         self.translating = math.hypot(action.forward_m, action.left_m) > (
             action.position_tolerance_m or limits.position_tolerance_m
         )
-        self.phase: Literal["translate", "turn", "braking"] = "translate" if self.translating else "turn"
-        self.command = BaseVelocityTarget(frame_id=action.frame_id, forward_m_s=0.0, left_m_s=0.0, yaw_rate_rad_s=0.0)
         self._best_dist = math.hypot(action.forward_m, action.left_m)
         self._best_yaw = abs(action.turn_rad)
         self._last_progress_s = start_time_s
@@ -294,17 +389,80 @@ class PlanarMoveJudge(MotionJudge):
             "displacement": {"frame_id": "world", "x_m": dx, "y_m": dy, "yaw_rad": self.turned},
         }
 
-    @measures
-    def update(self, reading: Reading) -> ActivityStatus:
+    def result(
+        self,
+        evidence: MoveEvidence,
+        *,
+        observation_id: str | None,
+        reason: str,
+        diagnostics: dict[str, Any],
+    ) -> MoveMeasurements:
+        sample = evidence.last
+        fallen = evidence.fall_time_ns is not None
+        if fallen:
+            diagnostics["fall_time_ns"] = evidence.fall_time_ns
+        status = "unknown" if evidence.issue else posture(sample.values)
+        if fallen:
+            status = "fallen"
+        recovery = fallen or reason in ("stop_unconfirmed", "not_upright", "robot_fallen", "mode_lost")
+        if observation_id is None:
+            diagnostics["last_valid_pose"] = {
+                "scope": "sample",
+                "capture_time_ns": sample.capture_time_ns,
+                "clock_id": sample.clock_id,
+                "clock_epoch": sample.clock_epoch,
+                "positions": sample.values["positions"],
+            }
+            return MoveMeasurements(
+                start_observation_id=evidence.start_observation_id,
+                requested=MoveVector(
+                    forward_m=self.action.forward_m, left_m=self.action.left_m, turn_rad=self.action.turn_rad
+                ),
+                remaining=UnknownRemaining(
+                    reason="stop_unconfirmed" if reason == "stop_unconfirmed" else evidence.issue or reason
+                ),
+                posture=status,
+                diagnostics=diagnostics,
+                next="recovery_required" if recovery else "observe_before_retry",
+            )
+        x, y, yaw = self.last_pose
+        dx, dy = self.goal_xy[0] - x, self.goal_xy[1] - y
+        c, s = math.cos(yaw), math.sin(yaw)
+        remaining = MeasuredRemaining(
+            frame_id=self.action.frame_id,
+            observation_id=observation_id,
+            forward_m=dx * c + dy * s,
+            left_m=-dx * s + dy * c,
+            turn_rad=self.action.turn_rad - self.turned,
+            distance_m=math.hypot(dx, dy),
+        )
+        return StoppedMove(
+            **self._measurements(self.last_pose, remaining.distance_m, remaining.turn_rad),
+            start_observation_id=evidence.start_observation_id,
+            remaining=remaining,
+            posture=status,
+            diagnostics=diagnostics,
+            next="recovery_required" if recovery else "complete" if reason == "completed" else "recheck_clearance",
+        )
+
+    def record_pose(self, reading: Reading) -> float:
+        """Accumulate heading through braking, even when no further commands may be sent."""
         pose = _base_pose(reading)
-        dt = max(0.0, reading.time_s - self.last_time_s)
         d_yaw = _turn(self.last_pose[2], pose[2])
         self.turned += d_yaw
-        step_dist = math.dist(self.last_pose[:2], pose[:2])
-        meas_speed = step_dist / dt if dt > 1e-6 else 0.0
-        meas_yaw_rate = d_yaw / dt if dt > 1e-6 else 0.0
         self.last_pose = pose
         self.last_time_s = reading.time_s
+        return d_yaw
+
+    @measures
+    def update(self, reading: Reading) -> ActivityStatus:
+        previous = self.last_pose
+        dt = max(0.0, reading.time_s - self.last_time_s)
+        d_yaw = self.record_pose(reading)
+        pose = self.last_pose
+        step_dist = math.dist(previous[:2], pose[:2])
+        meas_speed = step_dist / dt if dt > 1e-6 else 0.0
+        meas_yaw_rate = d_yaw / dt if dt > 1e-6 else 0.0
 
         dist_err = math.dist(pose[:2], self.goal_xy)
         rem_yaw = self.action.turn_rad - self.turned
@@ -312,7 +470,7 @@ class PlanarMoveJudge(MotionJudge):
         yaw_tol = self.action.yaw_tolerance_rad or self.limits.yaw_tolerance_rad
         info = self._measurements(pose, dist_err, rem_yaw)
 
-        if reading.values.get("upright") is False:
+        if posture(reading.values) == "fallen":
             self.command = BaseVelocityTarget(
                 frame_id=self.action.frame_id, forward_m_s=0.0, left_m_s=0.0, yaw_rate_rad_s=0.0
             )

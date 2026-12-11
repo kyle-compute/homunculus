@@ -464,8 +464,14 @@ def _goal_text(goal: Goal) -> str:
     if goal.result:
         if goal.result.detail:
             rows.append(("detail", goal.result.detail))
-        if goal.result.measurements:
-            rows.append(("measured", _flat(goal.result.measurements)))
+        measured = goal.result.measurements
+        if isinstance(action, BaseMoveGoal) and "remaining" in measured:
+            rows.extend((key, _flat(value)) for key, value in measured.items() if key != "next" and value)
+            rows.append(("next", measured["next"]))
+        elif measured:
+            rows.append(("measured", _flat(measured)))
+            if isinstance(action, BaseMoveGoal) and "achieved" in measured:
+                rows.append(("next", "observe_before_retry (legacy result, travel scope unknown)"))
         if goal.result.completion_observation_id:
             rows.append(("evidence", f"observation {goal.result.completion_observation_id}"))
         if goal.result.stop_confirmed is not None:

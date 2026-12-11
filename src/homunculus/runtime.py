@@ -79,13 +79,14 @@ from .models import (
     ValidateRequest,
     Validation,
 )
-from .move import PlanarMoveJudge, move_binding_from_velocity
+from .move import BaseMoveGoal, MoveEvidence, PlanarMoveJudge, UnknownRemaining, move_binding_from_velocity
 from .profiles import (
     PROFILES,
     ActivityStatus,
     JointReference,
     MotionJudge,
     Reading,
+    _base_pose,
     check_velocity,
     find_binding,
     resolve_stream,
@@ -292,6 +293,12 @@ class _GoalEvaluation:
     judge: MotionJudge
     started_s: float
     last_sample_s: float
+
+
+@dataclass
+class _MoveEvaluation(_GoalEvaluation):
+    judge: PlanarMoveJudge
+    evidence: MoveEvidence
 
 
 @dataclass
@@ -1616,6 +1623,19 @@ class Runtime:
         except (TypeError, ValueError, KeyError) as error:
             self._end_goal(record, _Ending("failed", "feedback_lost", str(error)), now)
             return
+        started = self._feedback.execution_time_s
+        if isinstance(judge, PlanarMoveJudge):
+            sample = self._feedback.samples[contract.resources[0]]
+            move = MoveEvidence(self._issue(now).observation_id, sample)
+            move.observe(
+                sample, execution_s=self._feedback.execution_time_s, max_age_s=self._facts.period_s, same_context=True
+            )
+            if move.issue or move.fall_time_ns is not None:
+                self._end_goal(record, _Ending("failed", move.issue or "not_upright"), now)
+                return
+            record.evaluation = _MoveEvaluation(judge, started, started, move)
+        else:
+            record.evaluation = _GoalEvaluation(judge, started, started)
         if replacing is not None:
             self._finish_goal(
                 replacing,
@@ -1629,8 +1649,6 @@ class Runtime:
             self._cancel_dependents(
                 replacing.goal.goal_id, "cancelled", "superseded", now, exclude=frozenset({goal.goal_id})
             )
-        started = self._feedback.execution_time_s
-        record.evaluation = _GoalEvaluation(judge, started, started)
         command = contract
         if self._backend.reports_goal_samples:
             command = GoalCommand.model_construct(**dict(contract), judge=judge)
@@ -1690,6 +1708,23 @@ class Runtime:
         for record in list(self._goals.values()):
             goal = record.goal
             resources = [self._resources[rid].status for rid in goal.contract.resources]
+            if goal.state not in ("executing", "finishing", "stopping"):
+                continue
+            evaluation = record.evaluation
+            judge = evaluation.judge
+            move = evaluation.evidence if isinstance(evaluation, _MoveEvaluation) else None
+            rid = goal.contract.resources[0]
+            status = self._feedback.activities.get(goal.goal_id)
+            if move is not None:
+                move.observe(
+                    self._feedback.samples.get(rid),
+                    execution_s=self._feedback.execution_time_s,
+                    max_age_s=self._facts.period_s,
+                    same_context=goal.context_id == self.context_id,
+                    stopped=self._feedback.stopped.get(rid, False),
+                )
+                if goal.state == "stopping" and not move.issue:
+                    judge.record_pose(Reading(move.last.values, int(move.last.capture_time_ns) / 1e9))
             if goal.state == "stopping":
                 if any(status.condition == "stopping" for status in resources):
                     continue
@@ -1714,19 +1749,25 @@ class Runtime:
                         measurements=ending.measurements,
                         stop_confirmed=True,
                     )
-            elif goal.state in ("executing", "finishing"):
-                status = self._feedback.activities.get(goal.goal_id)
-                judge = record.evaluation.judge if record.evaluation is not None else None
+            else:
                 closed_loop_move = (
                     isinstance(judge, PlanarMoveJudge) and goal.contract.action.target in self._move_velocity_limits
                 )
-                if any(not self._valid(rid) for rid in goal.contract.resources):
+                if move is not None and move.issue:
+                    self._end_goal(record, _Ending("failed", "feedback_lost", move.issue), now)
+                elif any(not self._valid(rid) for rid in goal.contract.resources):
                     self._end_goal(record, _Ending("failed", "feedback_lost", "measurements became invalid"), now)
                 elif status is None and not closed_loop_move:
                     self._end_goal(record, _Ending("failed", "backend_error", "the backend lost this goal"), now)
                 elif status is not None and status.phase == "failed":
-                    ending = _Ending("failed", status.error or "backend_error", status.detail, status.measurements)
+                    measurements = status.measurements
+                    if move is not None:
+                        key = "last_velocity_segment" if closed_loop_move else "controller"
+                        measurements = {key: status.measurements}
+                    ending = _Ending("failed", status.error or "backend_error", status.detail, measurements)
                     self._end_goal(record, ending, now)
+                elif move is not None and move.fall_time_ns is not None:
+                    self._end_goal(record, _Ending("failed", "not_upright", "base reported a fall"), now)
                 # The deadlines bound the goal, so they are tested before completion: a goal that is found
                 # complete only after a deadline (a stalled control loop, say) did not finish within it.
                 elif self._feedback.execution_time_s >= record.execution_deadline:
@@ -1741,7 +1782,9 @@ class Runtime:
                         continue
                     if verdict is not None and verdict.phase == "failed":
                         self._end_goal(
-                            record, _Ending("failed", verdict.error, verdict.detail, verdict.measurements), now
+                            record,
+                            _Ending("failed", verdict.error, verdict.detail, {} if move else verdict.measurements),
+                            now,
                         )
                         continue
                     if closed_loop_move:
@@ -1766,8 +1809,7 @@ class Runtime:
                                 "succeeded",
                                 "completed",
                                 now,
-                                measurements=verdict.measurements,
-                                observation_id=self._issue(now).observation_id,
+                                stop_confirmed=True,
                             )
                             continue
                         if verdict is not None and verdict.phase == "finishing":
@@ -1803,6 +1845,12 @@ class Runtime:
                             goal.state = status.phase
                             self._state_changed.notify_all()
                         continue
+                    if move is not None and (
+                        not self._feedback.stopped.get(rid)
+                        or judge.last_pose
+                        != _base_pose(Reading(move.last.values, int(move.last.capture_time_ns) / 1e9))
+                    ):
+                        verdict = None
                     if verdict is None or verdict.phase != "done":
                         ending = _Ending("failed", "completion_unverified", "measurements did not verify completion")
                         self._end_goal(record, ending, now)
@@ -1820,8 +1868,10 @@ class Runtime:
                         "succeeded",
                         "completed",
                         now,
-                        measurements={**status.measurements, **verdict.measurements},
-                        observation_id=self._issue(now).observation_id,
+                        measurements={"controller": status.measurements}
+                        if move
+                        else {**status.measurements, **verdict.measurements},
+                        stop_confirmed=True if move else None,
                     )
 
     def _end_goal(self, record: _GoalRecord, ending: _Ending, now: float, *, cascade: bool = True) -> None:
@@ -1835,6 +1885,10 @@ class Runtime:
                 record, ending.state, ending.reason, now, detail=ending.detail, measurements=ending.measurements
             )
         elif goal.state in ("executing", "finishing"):
+            if isinstance(record.evaluation, _MoveEvaluation):
+                move = record.evaluation.evidence
+                if not move.issue:
+                    record.evaluation.judge.record_pose(Reading(move.last.values, int(move.last.capture_time_ns) / 1e9))
             record.ending = ending
             goal.state = "stopping"
             self._state_changed.notify_all()
@@ -1890,10 +1944,30 @@ class Runtime:
         *,
         detail: str | None = None,
         measurements: dict[str, Any] | None = None,
-        observation_id: str | None = None,
         stop_confirmed: bool | None = None,
     ) -> None:
         goal = record.goal
+        observation_id = None
+        if isinstance(record.evaluation, _MoveEvaluation):
+            move = record.evaluation.evidence
+            diagnostics = dict(measurements or {})
+            if move.fall_time_ns is not None and reason not in ("not_upright", "stop_unconfirmed"):
+                diagnostics["cause"] = reason
+                if detail:
+                    diagnostics["cause_detail"] = detail
+                state, reason, detail = "failed", "not_upright", "base reported a fall during the move"
+            if stop_confirmed and not move.issue:
+                observation_id = self._issue(now).observation_id
+            result = record.evaluation.judge.result(
+                move, observation_id=observation_id, reason=reason, diagnostics=diagnostics
+            )
+            measurements = result.model_dump()
+            if reason == "stop_unconfirmed":
+                measurements["cause"] = diagnostics["cause"]
+        elif isinstance(goal.contract.action, BaseMoveGoal):
+            measurements = {**(measurements or {}), "dispatch": "not_dispatched"}
+        elif state == "succeeded":
+            observation_id = self._issue(now).observation_id
         goal.state = state
         self._state_changed.notify_all()
         goal.finished_time_ns = _ns(now)
@@ -2704,11 +2778,15 @@ class Runtime:
                 goal = Goal.model_validate(document)
                 # The journal cannot prove whether a dispatched command reached the motors.
                 dispatch = "not_dispatched" if goal.state == "accepted" else "uncertain"
+                measurements = {"dispatch": dispatch}
+                if isinstance(goal.contract.action, BaseMoveGoal) and dispatch == "uncertain":
+                    measurements["remaining"] = UnknownRemaining(reason="runtime_restart").model_dump()
+                    measurements["next"] = "recovery_required"
                 goal.state = "interrupted"
                 goal.result = GoalResult(
                     reason="runtime_restart",
                     detail="the runtime restarted before this goal finished; it was not replayed",
-                    measurements={"dispatch": dispatch},
+                    measurements=measurements,
                 )
                 document = goal.model_dump(mode="json")
             elif entry.kind == "stream":
