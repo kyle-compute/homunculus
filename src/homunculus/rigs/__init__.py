@@ -13,7 +13,6 @@ A local body folder can also be named directly by its path: `homunculus demo sta
 
 from __future__ import annotations
 
-import importlib.metadata
 import importlib.resources
 import tomllib
 from collections.abc import Sequence
@@ -193,27 +192,25 @@ def plugin_rigs() -> dict[str, Path]:
     """Rigs contributed by installed/absorbed `homunculus.rigs` entry points."""
     absorb_mod.activate_plugins()
     found: dict[str, Path] = {}
-    for ep in importlib.metadata.entry_points(group=RIG_ENTRY_POINTS):
-        name = ep.name.lower()
-        if name in found:
-            continue
+    for name, ep in absorb_mod.providers(RIG_ENTRY_POINTS).items():
         try:
-            ref = importlib.resources.files(ep.value)
-            folder = Path(str(ref))
-        except Exception:
-            continue
-        if manifest_path(folder) is not None:
-            found[name] = folder.resolve()
+            folder = Path(str(importlib.resources.files(ep.value)))
+        except (ImportError, TypeError) as error:
+            raise StartupError(f"cannot import rig {name!r} from {ep.value!r}: {error}") from error
+        if manifest_path(folder) is None:
+            raise StartupError(f"rig {name!r} at {folder} has no body.toml or rig.toml")
+        found[name] = folder.resolve()
     return found
 
 
 def catalog() -> dict[str, tuple[Path, str]]:
     """All available named rigs mapped to `(folder, source)` where source is `'demo'` or `'absorbed'`."""
     out: dict[str, tuple[Path, str]] = {name: (SHIPPED / name, "demo") for name in shipped_names()}
-    for name, folder in absorb_mod.list_data_bodies().items():
-        out.setdefault(name, (folder, "absorbed"))
-    for name, folder in plugin_rigs().items():
-        out.setdefault(name, (folder, "absorbed"))
+    for source in (absorb_mod.list_data_bodies(), plugin_rigs()):
+        for name, folder in source.items():
+            if name in out:
+                raise StartupError(f"duplicate rig {name!r} at {out[name][0]} and {folder}")
+            out[name] = (folder, "absorbed")
     return out
 
 

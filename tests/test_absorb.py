@@ -231,3 +231,47 @@ fovy_deg = 60.0
     capsys.readouterr()
     with pytest.raises(StartupError, match="no rig named 'mini-arm'"):
         rigs.find("mini-arm")
+
+
+def test_overlapping_g1_packages_fail_before_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = tmp_path / "catalog.toml"
+    catalog.write_text(
+        'repo = "example"\n[bodies.g1-edu]\npackage="physical"\naliases=["unitree"]\n'
+        '[bodies.g1]\npackage="simulation"\naliases=["G1_EDU"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(absorb_mod, "_CATALOG_PATH", catalog)
+    with pytest.raises(StartupError, match="ambiguous body name 'g1-edu'"):
+        absorb_mod.absorb("unitree")
+
+
+@pytest.mark.parametrize("group", ["homunculus.backends", "homunculus.rigs", "homunculus.commands"])
+def test_duplicate_provider_rejected_before_import(group: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    eps = [
+        importlib.metadata.EntryPoint(name="g1", value=provider, group=group)
+        for provider in ("physical:robots", "simulation:robots")
+    ]
+    monkeypatch.setattr(importlib.metadata, "entry_points", lambda *, group: eps)
+    with pytest.raises(StartupError, match=r"duplicate .*g1.*physical.*simulation"):
+        if group == "homunculus.backends":
+            load_backends("g1", {})
+        elif group == "homunculus.rigs":
+            rigs.plugin_rigs()
+        else:
+            absorb_mod.load_command("g1")
+
+
+def test_catalog_install_requires_actual_providers(
+    isolated_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _write_dummy_plugin(tmp_path)
+    catalog = tmp_path / "catalog.toml"
+    catalog.write_text(
+        'repo = "example"\n[bodies.toy]\npackage="homunculus-toy"\nbackends=["missing"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(absorb_mod, "_CATALOG_PATH", catalog)
+    with pytest.raises(StartupError, match=r"did not register backends\.missing"):
+        absorb_mod.absorb("toy", source=str(package))
+    status = absorb_mod.list_bodies(isolated_home)[0]
+    assert not status.absorbed and status.backends == ["toy_real"]
