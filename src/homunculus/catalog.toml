@@ -29,10 +29,18 @@ commands = ["studio"]
 description = "Interactive 3D point-space Oracle Studio (Three.js viewport, checkpoint DAG, pure homunculus CLI export)"
 
 [bodies.g1-edu]
-ref = "g1-real"
+ref = "a6e3cd2f83d9044d3f439b8d6370544e49fea853"
 package = "homunculus-g1-real"
 subdirectory = "packages/homunculus-g1-real"
 aliases = ["g1", "g1-real", "unitree", "unitree-g1-edu", "unitree-g1-real"]
 backends = ["g1_real"]
 rigs = ["g1-edu"]
 description = "Unitree G1 EDU humanoid: walking, rt/arm_sdk arms, Dex3-1 hands, D435i RGB-D head camera"
+
+[bodies.isaacsim]
+repo = "https://github.com/drewsungg/homunculus.git"
+ref = "af99e9f122f820ea577e1c7355f04c6b42cf64a1"
+package = "homunculus-isaacsim"
+subdirectory = "packages/homunculus-isaacsim"
+backends = ["isaacsim"]
+description = "NVIDIA Isaac Sim adapter (requires a separate Isaac Sim Python environment for GPU execution)"

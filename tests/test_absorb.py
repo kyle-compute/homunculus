@@ -89,12 +89,17 @@ def test_catalog_aliases_and_unabsorbed_hints(isolated_home: Path) -> None:
     so101 = absorb_mod.find_catalog_entry("so-101")
     lite6 = absorb_mod.find_catalog_entry("ufactory-lite6")
     studio = absorb_mod.find_catalog_entry("oracle-studio")
+    isaac = absorb_mod.find_catalog_entry("isaacsim")
+    assert isaac is not None and isaac.backends == ("isaacsim",)
+    assert isaac.package == "homunculus-isaacsim"
+    assert isaac.repo and isaac.ref and len(isaac.ref) == 40
+    assert absorb_mod.hint_for_backend("isaacsim") == "run: homunculus absorb isaacsim"
     g1 = absorb_mod.find_catalog_entry("g1_real")
     assert so101 is not None and so101.name == "so101" and so101.package == "homunculus-so101"
     assert lite6 is not None and lite6.name == "lite6" and lite6.package == "homunculus-lite6"
     assert studio is not None and studio.name == "studio" and studio.package == "homunculus-studio"
     assert absorb_mod.find_catalog_entry("g1-edu") == absorb_mod.find_catalog_entry("unitree") == g1
-    assert g1 is not None and g1.ref == "g1-real" and g1.package == "homunculus-g1-real"
+    assert g1 is not None and g1.ref and len(g1.ref) == 40 and g1.package == "homunculus-g1-real"
     assert absorb_mod.hint_for_backend("g1_real") == "run: homunculus absorb g1-edu"
     assert absorb_mod.hint_for_backend("lite6_real") == "run: homunculus absorb lite6"
     assert absorb_mod.hint_for_rig("so101") == "run: homunculus absorb so101"
@@ -231,3 +236,47 @@ fovy_deg = 60.0
     capsys.readouterr()
     with pytest.raises(StartupError, match="no rig named 'mini-arm'"):
         rigs.find("mini-arm")
+
+
+def test_overlapping_g1_packages_fail_before_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = tmp_path / "catalog.toml"
+    catalog.write_text(
+        'repo = "example"\n[bodies.g1-edu]\npackage="physical"\naliases=["unitree"]\n'
+        '[bodies.g1]\npackage="simulation"\naliases=["G1_EDU"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(absorb_mod, "_CATALOG_PATH", catalog)
+    with pytest.raises(StartupError, match="ambiguous body name 'g1-edu'"):
+        absorb_mod.absorb("unitree")
+
+
+@pytest.mark.parametrize("group", ["homunculus.backends", "homunculus.rigs", "homunculus.commands"])
+def test_duplicate_provider_rejected_before_import(group: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    eps = [
+        importlib.metadata.EntryPoint(name="g1", value=provider, group=group)
+        for provider in ("physical:robots", "simulation:robots")
+    ]
+    monkeypatch.setattr(importlib.metadata, "entry_points", lambda *, group: eps)
+    with pytest.raises(StartupError, match=r"duplicate .*g1.*physical.*simulation"):
+        if group == "homunculus.backends":
+            load_backends("g1", {})
+        elif group == "homunculus.rigs":
+            rigs.plugin_rigs()
+        else:
+            absorb_mod.load_command("g1")
+
+
+def test_catalog_install_requires_actual_providers(
+    isolated_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _write_dummy_plugin(tmp_path)
+    catalog = tmp_path / "catalog.toml"
+    catalog.write_text(
+        'repo = "example"\n[bodies.toy]\npackage="homunculus-toy"\nbackends=["missing"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(absorb_mod, "_CATALOG_PATH", catalog)
+    with pytest.raises(StartupError, match=r"did not register backends\.missing"):
+        absorb_mod.absorb("toy", source=str(package))
+    status = absorb_mod.list_bodies(isolated_home)[0]
+    assert not status.absorbed and status.backends == ["toy_real"]

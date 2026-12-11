@@ -9,7 +9,6 @@ import asyncio
 import contextlib
 import hmac
 import importlib
-import importlib.metadata
 import importlib.util
 import inspect
 import json
@@ -76,7 +75,6 @@ BUILT_IN = {
     "mujoco": "homunculus.backends.mujoco:robots",
     "task": "homunculus.backends.task:robots",
 }
-BACKEND_ENTRY_POINTS = "homunculus.backends"
 
 
 class Service:
@@ -532,8 +530,10 @@ def load_backends(
     """
     absorb_mod.activate_plugins()
     available = dict(BUILT_IN)
-    for ep in importlib.metadata.entry_points(group=BACKEND_ENTRY_POINTS):
-        available.setdefault(ep.name, ep.value)
+    for name, ep in absorb_mod.providers(absorb_mod.BACKEND_ENTRY_POINTS).items():
+        if name in BUILT_IN:
+            raise StartupError(f"backend {name!r} from {ep.value!r} conflicts with a built-in backend")
+        available[name] = ep.value
     path = available.get(backend, backend)
     module_name, _, function = path.partition(":")
     if not module_name or not function:

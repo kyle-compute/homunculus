@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -411,26 +412,22 @@ def test_load_backends_discovers_entry_points_without_shadowing_builtins(monkeyp
         importlib.metadata.EntryPoint(
             name="custom_arm", value="homunculus.backends.fake:robots", group="homunculus.backends"
         ),
-        importlib.metadata.EntryPoint(name="fake", value="nonexistent.module:robots", group="homunculus.backends"),
     ]
     monkeypatch.setattr(
         importlib.metadata, "entry_points", lambda *, group=None: eps if group == "homunculus.backends" else []
     )
 
-    loaded = load_backends("custom_arm", {"smooth": "true"})
-    try:
-        assert "fake:arm" in loaded
-    finally:
+    with ExitStack() as stack:
+        loaded = load_backends("custom_arm", {"smooth": "true"})
         for backend in loaded.values():
-            backend.close()
-
-    # Built-in names cannot be shadowed by installed entry points.
-    builtin = load_backends("fake", {})
-    try:
-        assert "fake:arm" in builtin
-    finally:
-        for backend in builtin.values():
-            backend.close()
+            stack.enter_context(backend)
+        assert "fake:arm" in loaded
 
     with pytest.raises(StartupError, match="custom_arm"):
         load_backends("unknown_robot", {})
+
+    eps.append(
+        importlib.metadata.EntryPoint(name="fake", value="nonexistent.module:robots", group="homunculus.backends")
+    )
+    with pytest.raises(StartupError, match="conflicts with a built-in"):
+        load_backends("fake", {})

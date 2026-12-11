@@ -45,12 +45,29 @@ class BodyEntry:
     rigs: tuple[str, ...] = ()
     commands: tuple[str, ...] = ()
 
+    def missing_providers(self, installed: _Discovered) -> list[str]:
+        return [
+            f"{kind}.{name}"
+            for kind in ("backends", "rigs", "commands")
+            for name in getattr(self, kind)
+            if name not in getattr(installed, kind)
+        ]
+
 
 @dataclass(frozen=True)
 class Catalog:
     repo: str
     ref: str
     bodies: dict[str, BodyEntry]
+
+    def __post_init__(self) -> None:
+        owners: dict[str, str] = {}
+        for body in self.bodies.values():
+            for name in (body.name, body.package, *body.aliases):
+                key = _norm(name)
+                owner = owners.setdefault(key, body.name)
+                if owner != body.name:
+                    raise StartupError(f"ambiguous body name {key!r} claimed by {owner!r} and {body.name!r}")
 
 
 @dataclass(frozen=True)
@@ -203,24 +220,26 @@ def hint_for_command(command: str) -> str | None:
     return _hint("commands", command)
 
 
+def providers(group: str) -> dict[str, importlib.metadata.EntryPoint]:
+    """Resolve each public name once, before importing any provider."""
+    found: dict[str, importlib.metadata.EntryPoint] = {}
+    for ep in importlib.metadata.entry_points(group=group):
+        name = ep.name.lower() if group == RIG_ENTRY_POINTS else ep.name
+        if name in found:
+            raise StartupError(f"duplicate {group} provider {name!r} from {found[name].value!r} and {ep.value!r}")
+        found[name] = ep
+    return found
+
+
 def load_command(name: str) -> Callable[[list[str]], int]:
     """Load an installed `homunculus.commands` entry point by name, or explain how to absorb it."""
     activate_plugins()
-    for ep in importlib.metadata.entry_points(group=COMMAND_ENTRY_POINTS):
-        if ep.name == name:
-            return ep.load()
+    if ep := providers(COMMAND_ENTRY_POINTS).get(name):
+        return ep.load()
     hint = hint_for_command(name)
     if hint:
         raise StartupError(f"command {name!r} is not installed yet — {hint}")
     raise StartupError(f"no plugin command named {name!r} is installed")
-
-
-def _local_workspace_root() -> Path | None:
-    """Return the local git workspace root if homunculus is running from a checkout containing `packages/`."""
-    candidate = Path(__file__).resolve().parents[2]
-    if (candidate / "pyproject.toml").is_file() and (candidate / "packages").is_dir():
-        return candidate
-    return None
 
 
 def _is_direct_source(target: str) -> bool:
@@ -239,11 +258,10 @@ def _discovered_by_dist(home: Path | None = None) -> dict[str, _Discovered]:
         (COMMAND_ENTRY_POINTS, "commands"),
     )
     for group, attr in group_attrs:
-        for ep in importlib.metadata.entry_points(group=group):
+        for ep in providers(group).values():
             dist_name = _norm(ep.dist.name) if ep.dist is not None else "__unknown__"
             bucket: list[str] = getattr(by_dist.setdefault(dist_name, _Discovered()), attr)
-            if ep.name not in bucket:
-                bucket.append(ep.name)
+            bucket.append(ep.name)
     for item in by_dist.values():
         item.backends.sort()
         item.rigs.sort()
@@ -277,16 +295,16 @@ def list_bodies(home: Path | None = None) -> list[BodyStatus]:
         installed_backends = disc.backends if disc else []
         installed_rigs = disc.rigs if disc else []
         installed_commands = disc.commands if disc else []
-        absorbed = key in overlay or bool(installed_backends or installed_rigs or installed_commands)
+        absorbed = disc is not None and not entry.missing_providers(disc)
         statuses.append(
             BodyStatus(
                 name=entry.name,
                 package=entry.package,
                 absorbed=absorbed,
                 source="catalog",
-                backends=installed_backends or list(entry.backends),
-                rigs=installed_rigs or list(entry.rigs),
-                commands=installed_commands or list(entry.commands),
+                backends=installed_backends,
+                rigs=installed_rigs,
+                commands=installed_commands,
                 description=entry.description,
             )
         )
@@ -437,46 +455,22 @@ def absorb(
     home: Path | None = None,
 ) -> AbsorbResult:
     """Absorb a declarative robot body folder (`body.toml` + URDF/MJCF) or Python embodiment plugin."""
-    if source is not None:
-        local = Path(source).expanduser()
-        if _is_data_body_dir(local):
-            return _absorb_data_body(local, sim=sim, home=home)
-    elif _is_direct_source(target):
-        local = Path(target).expanduser()
-        if _is_data_body_dir(local):
-            return _absorb_data_body(local, sim=sim, home=home)
-
     cat = load_catalog()
     entry = find_catalog_entry(target, cat)
     editable = False
-    if source is not None:
-        install_spec = source
-        local = Path(source).expanduser()
-        if local.is_dir() and (local / "pyproject.toml").is_file():
+    if source is not None or (entry is None and _is_direct_source(target)):
+        install_spec = source if source is not None else target
+        local = Path(install_spec).expanduser()
+        if _is_data_body_dir(local):
+            return _absorb_data_body(local, sim=sim, home=home)
+        if (local / "pyproject.toml").is_file():
             install_spec = str(local.resolve())
             editable = True
     elif entry is not None:
-        workspace = _local_workspace_root()
-        local_pkg = (
-            workspace / entry.subdirectory
-            if workspace is not None and entry.repo is None and entry.subdirectory
-            else None
-        )
-        if local_pkg is not None and (local_pkg / "pyproject.toml").is_file():
-            install_spec = str(local_pkg)
-            editable = True
-        else:
-            repo = entry.repo or cat.repo
-            ref = entry.ref or cat.ref
-            sub = f"#subdirectory={entry.subdirectory}" if entry.subdirectory else ""
-            install_spec = f"{entry.package} @ git+{repo}@{ref}{sub}"
-    elif _is_direct_source(target):
-        local = Path(target).expanduser()
-        if local.is_dir() and (local / "pyproject.toml").is_file():
-            install_spec = str(local.resolve())
-            editable = True
-        else:
-            install_spec = target
+        repo = entry.repo or cat.repo
+        ref = entry.ref or cat.ref
+        sub = f"#subdirectory={entry.subdirectory}" if entry.subdirectory else ""
+        install_spec = f"{entry.package} @ git+{repo}@{ref}{sub}"
     else:
         known = ", ".join(sorted(cat.bodies))
         raise StartupError(
@@ -488,29 +482,38 @@ def absorb(
     before = set(_overlay_dists(home))
     _install_into_overlay(overlay, install_spec, editable=editable)
     importlib.invalidate_caches()
-    activate_plugins(home)
-    importlib.invalidate_caches()
 
     after_overlay = _overlay_dists(home)
     by_dist = _discovered_by_dist(home)
 
     if entry is not None:
         dist_key = _norm(entry.package)
-        pkg_name = after_overlay.get(dist_key, entry.package)
+        if dist_key not in after_overlay:
+            raise StartupError(f"{entry.package} was not installed in {overlay}")
+        if dist_key not in by_dist:
+            raise StartupError(f"{entry.package} did not register a Homunculus provider")
+        disc = by_dist[dist_key]
+        if missing := entry.missing_providers(disc):
+            raise StartupError(f"{entry.package} did not register {', '.join(missing)}")
         body_name = entry.name
-        disc = by_dist.get(dist_key)
-        backends = disc.backends if disc else list(entry.backends)
-        rigs = disc.rigs if disc else list(entry.rigs)
-        commands = disc.commands if disc else list(entry.commands)
     else:
-        added = [k for k in after_overlay if k not in before and k in by_dist]
-        dist_key = added[0] if added else next((k for k in after_overlay if k in by_dist), "")
-        pkg_name = after_overlay.get(dist_key, target)
-        body_name = pkg_name
-        disc = by_dist.get(dist_key)
-        backends = disc.backends if disc else []
-        rigs = disc.rigs if disc else []
-        commands = disc.commands if disc else []
+        added = (after_overlay.keys() - before) & by_dist.keys()
+        if editable:
+            project = tomllib.loads((Path(install_spec) / "pyproject.toml").read_text(encoding="utf-8"))
+            dist_key = _norm(project["project"]["name"])
+        elif install_spec.endswith(".whl"):
+            # A wheel's first filename component is its escaped distribution name, including on reinstall.
+            dist_key = _norm(Path(install_spec).name.partition("-")[0])
+        elif len(added) == 1:
+            dist_key = next(iter(added))
+        else:
+            raise StartupError(f"cannot identify a single new provider for {target!r} in {overlay}")
+        if dist_key not in after_overlay or dist_key not in by_dist:
+            raise StartupError(f"{target!r} did not register a Homunculus provider")
+        disc = by_dist[dist_key]
+        body_name = after_overlay[dist_key]
+    pkg_name = after_overlay[dist_key]
+    backends, rigs, commands = disc.backends, disc.rigs, disc.commands
 
     sim_checks: dict[str, list[dict[str, Any]]] = {}
     if sim and rigs:
