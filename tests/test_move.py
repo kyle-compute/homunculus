@@ -691,7 +691,13 @@ def test_cli_goal_move_relative_to_and_to_pixel(
             assert cli_main(["--json", "goal", "move", "--forward", "0.4", "--turn", "20", "--wait"]) == 0
             out = json.loads(capsys.readouterr().out)
             assert out["state"] == "succeeded"
-            assert out["result"]["measurements"]["achieved"]["forward_m"] == pytest.approx(0.4, abs=0.05)
+            result = out["result"]
+            assert result["stop_confirmed"] is True
+            assert result["measurements"]["achieved"]["forward_m"] == pytest.approx(0.4, abs=0.05)
+            assert result["measurements"]["next"] == "complete"
+            remaining = result["measurements"]["remaining"]
+            assert remaining["observation_id"] == result["completion_observation_id"]
+            assert remaining["status"] == "measured" and remaining["distance_m"] <= 0.05
 
             assert cli_main(["--json", "goal", "move", "--to", "0.8", "0.0", "--stop-short", "0.3", "--wait"]) == 0
             out2 = json.loads(capsys.readouterr().out)

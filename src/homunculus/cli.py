@@ -465,7 +465,7 @@ def _goal_text(goal: Goal) -> str:
         if goal.result.detail:
             rows.append(("detail", goal.result.detail))
         measured = goal.result.measurements
-        if isinstance(action, BaseMoveGoal) and "remaining" in measured:
+        if isinstance(action, BaseMoveGoal) and "remaining" in measured and "next" in measured:
             rows.extend((key, _flat(value)) for key, value in measured.items() if key != "next" and value)
             rows.append(("next", measured["next"]))
         elif measured:

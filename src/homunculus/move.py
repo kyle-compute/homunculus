@@ -399,10 +399,9 @@ class PlanarMoveJudge(MotionJudge):
     ) -> MoveMeasurements:
         sample = evidence.last
         fallen = evidence.fall_time_ns is not None
-        if fallen:
-            diagnostics["fall_time_ns"] = evidence.fall_time_ns
         status = "unknown" if evidence.issue else posture(sample.values)
         if fallen:
+            diagnostics["fall_time_ns"] = evidence.fall_time_ns
             status = "fallen"
         recovery = fallen or reason in ("stop_unconfirmed", "not_upright", "robot_fallen", "mode_lost")
         if observation_id is None:
