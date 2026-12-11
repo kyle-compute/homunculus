@@ -490,7 +490,9 @@ def absorb(
         dist_key = _norm(entry.package)
         if dist_key not in after_overlay:
             raise StartupError(f"{entry.package} was not installed in {overlay}")
-        disc = by_dist.get(dist_key, _Discovered())
+        if dist_key not in by_dist:
+            raise StartupError(f"{entry.package} did not register a Homunculus provider")
+        disc = by_dist[dist_key]
         if missing := entry.missing_providers(disc):
             raise StartupError(f"{entry.package} did not register {', '.join(missing)}")
         body_name = entry.name
@@ -499,6 +501,9 @@ def absorb(
         if editable:
             project = tomllib.loads((Path(install_spec) / "pyproject.toml").read_text(encoding="utf-8"))
             dist_key = _norm(project["project"]["name"])
+        elif install_spec.endswith(".whl"):
+            # A wheel's first filename component is its escaped distribution name, including on reinstall.
+            dist_key = _norm(Path(install_spec).name.partition("-")[0])
         elif len(added) == 1:
             dist_key = next(iter(added))
         else:
