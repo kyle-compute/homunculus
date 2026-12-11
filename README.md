@@ -22,6 +22,34 @@ Core ships fake robots, MuJoCo rigs, and the benchmark task adapter. Drivers for
 stay outside this repository and plug in through `--backend MODULE:FUNCTION` or the
 `homunculus.backends` Python entry-point group.
 
+### Install the Isaac Sim adapter and G1 body
+
+Run these commands in the same Homunculus home as the service.
+
+```sh
+homunculus absorb isaacsim
+homunculus absorb g1-edu
+homunculus --json absorb
+```
+
+The catalog pins the Isaac Sim adapter and G1 EDU package to separate Git revisions.
+The G1 package supplies the body definition and registers a hardware driver. Installation does
+not start that driver. Select `--backend isaacsim` and supply the environment's robot TOML,
+scene and walking policy for simulation. The adapter requires a separate Isaac Sim Python
+installation for GPU execution. To develop against a checkout, use an explicit local path
+such as `homunculus absorb ./packages/homunculus-studio`.
+
+### Read the result of a relative move
+
+`homunculus --json goal move --forward 0.5 --wait` reports `measurements.scope=whole_goal`
+after dispatch. A measured result gives travel in the starting axes and a signed
+`remaining` correction in the stopped robot's axes. Forward and left use metres. Turn uses
+radians. A controller segment under `diagnostics` only explains a fault.
+
+Read the outcome and `next` before planning another move. A failed move can finish within
+tolerance while braking. If the remainder is unknown, get fresh evidence before replanning.
+If recovery is required, resolve the fault first. Never repeat a partial move automatically.
+
 ### What the agent sees
 
 `homunculus observe --camera NAME` saves each camera image as a file the agent opens and looks at. The file
