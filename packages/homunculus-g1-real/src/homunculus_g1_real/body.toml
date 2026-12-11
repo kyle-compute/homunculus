@@ -1,0 +1,76 @@
+# What the Unitree G1 EDU is: its shape and abilities. Every environment (real robot, Unitree's simulator,
+# MuJoCo, Studio) reads this one file. How its built-in controllers behave is in unitree.toml beside it.
+name = "g1-edu"
+description = "Unitree G1 EDU humanoid: onboard walking, two 7-joint arms, two Dex3-1 three-finger hands, D435i RGB-D head camera"
+model = "g1_edu_real.xml"
+
+# Walking. Homunculus asks for a speed; Unitree's onboard controller places every step.
+[base]
+link = "pelvis"
+max_forward_m_s = 0.35
+max_left_m_s = 0.25
+max_yaw_rate_rad_s = 0.5
+max_goal_duration_s = 5.0
+transient_s = 0.6
+tracking_window_s = 0.6
+max_tracking_error_ratio = 0.35
+max_tracking_error_m_s = 0.04
+max_tracking_error_rad_s = 0.08
+max_tracking_error_duration_s = 0.6
+stop_speed_m_s = 0.04
+stop_yaw_rate_rad_s = 0.08
+settle_time_s = 0.35
+brake_lead_s = 0.35
+
+# Arms. Joint ranges are Unitree's (unitree_mujoco unitree_robots/g1/g1_29dof.xml), each pulled in by
+# 0.1 rad so no goal drives a joint into its hard stop. Speeds are deliberately slow for first real use.
+# No home pose yet: it will be the pose Unitree's walking controller holds, read from the robot.
+[arms.left]
+joints = ["left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint", "left_elbow_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint", "left_wrist_yaw_joint"]
+lower = [-2.989, -1.488, -2.518, -0.947, -1.872, -1.514, -1.514]
+upper = [2.570, 2.151, 2.518, 1.994, 1.872, 1.514, 1.514]
+max_velocity = 0.8
+max_acceleration = 3.0
+
+[arms.right]
+joints = ["right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint", "right_elbow_joint", "right_wrist_roll_joint", "right_wrist_pitch_joint", "right_wrist_yaw_joint"]
+lower = [-2.989, -2.151, -2.518, -0.947, -1.872, -1.514, -1.514]
+upper = [2.570, 1.488, 2.518, 1.994, 1.872, 1.514, 1.514]
+max_velocity = 0.8
+max_acceleration = 3.0
+
+# Dex3-1 hands. Joints are listed in the hand's own motor order (thumb 0-2, index 0-1, middle 0-1;
+# unitree_mujoco g1_joint_index_dds.md). Ranges are the Dex3 model's. Postures start from the ones in
+# homunculus PR #6 and still need checking on the real hands.
+[hands.left]
+joints = ["left_hand_thumb_0_joint", "left_hand_thumb_1_joint", "left_hand_thumb_2_joint", "left_hand_index_0_joint", "left_hand_index_1_joint", "left_hand_middle_0_joint", "left_hand_middle_1_joint"]
+lower = [-1.0472, -0.724312, 0.0, -1.5708, -1.74533, -1.5708, -1.74533]
+upper = [1.0472, 1.0472, 1.74533, 0.0, 0.0, 0.0, 0.0]
+max_speed_rad_s = 1.5
+
+[hands.left.postures]
+open = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+pinch = [0.0, 0.4, 0.8, -0.9, -0.9, 0.0, 0.0]
+closed = [0.0, 0.6, 1.2, -1.2, -1.4, -1.2, -1.4]
+
+[hands.right]
+joints = ["right_hand_thumb_0_joint", "right_hand_thumb_1_joint", "right_hand_thumb_2_joint", "right_hand_index_0_joint", "right_hand_index_1_joint", "right_hand_middle_0_joint", "right_hand_middle_1_joint"]
+lower = [-1.0472, -1.0472, -1.74533, 0.0, 0.0, 0.0, 0.0]
+upper = [1.0472, 0.724312, 0.0, 1.5708, 1.74533, 1.5708, 1.74533]
+max_speed_rad_s = 1.5
+
+[hands.right.postures]
+open = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+pinch = [0.0, -0.4, -0.8, 0.9, 0.9, 0.0, 0.0]
+closed = [0.0, -0.6, -1.2, 1.2, 1.4, 1.2, 1.4]
+
+# Built-in Intel RealSense D435i at nominal Unitree d435_joint pitch (~47.6 deg down,
+# rpy="0 0.8308 0"). At level torso/neck it sees the floor from about 0.55 m to 2.5 m ahead.
+[cameras.head]
+parent_frame = "base_heading"
+pos_m = [0.0576, 0.0, 0.43]
+look_at_m = [0.73, 0.0, -0.30]
+preset = "realsense_d435i_color"
+resolution = [640, 480]
+depth = true
+depth_range_m = [0.15, 8.0]

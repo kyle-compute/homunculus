@@ -1,0 +1,56 @@
+# How the real G1's built-in Unitree controllers behave. The real robot does all of this by itself;
+# simulators read these numbers to behave the same way. What the robot *is* lives in body.toml.
+
+# The firmware's motor numbering (unitree_mujoco unitree_robots/g1/g1_joint_index_dds.md, 29-DOF table).
+# Position in the list is the motor index in LowCmd/LowState.
+[motors]
+body = [
+    "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
+    "left_knee_joint", "left_ankle_pitch_joint", "left_ankle_roll_joint",
+    "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
+    "right_knee_joint", "right_ankle_pitch_joint", "right_ankle_roll_joint",
+    "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
+    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint", "left_elbow_joint",
+    "left_wrist_roll_joint", "left_wrist_pitch_joint", "left_wrist_yaw_joint",
+    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint", "right_elbow_joint",
+    "right_wrist_roll_joint", "right_wrist_pitch_joint", "right_wrist_yaw_joint",
+]
+# Unused slot whose q is the arm hand-over weight on rt/arm_sdk: 0 = Unitree owns the arms, 1 = we do.
+arm_weight_slot = 29
+# Dex3-1 motor order in HandCmd/HandState; joint names are "<side>_hand_<name>_joint".
+hand = ["thumb_0", "thumb_1", "thumb_2", "index_0", "index_1", "middle_0", "middle_1"]
+
+[topics]
+arm_command = "rt/arm_sdk"
+body_state = "rt/lowstate"
+hand_command = "rt/dex3/{side}/cmd"
+hand_state = "rt/dex3/{side}/state"
+
+# Walking: Unitree's controller only takes speed requests in these modes, after a person brings the
+# robot up with the handset (zero torque 0 -> damping 1 -> locked stand 4 -> walk).
+[walking]
+modes = [500, 501, 801, 802]
+# Speeding up and slowing down cost time: a timed walk covers about speed x (duration - lost_time_s).
+# Measured 2026-12-10 over six walks to the snack shelf (asked 0.23-0.75 m, went 0.13-0.44 m).
+lost_time_s = 1.05
+lost_time_range_s = [0.63, 1.29]
+
+# Arms: we borrow them from Unitree's controller through rt/arm_sdk while it keeps balancing.
+[arms]
+rate_hz = 50
+# Springiness. Unitree's example uses kp 60, kd 1.5; we start softer so the arm yields to a hand.
+kp = 40.0
+kd = 1.5
+# Seconds to fade the hand-over weight 0 -> 1 when an arm goal starts, and 1 -> 0 when it ends.
+blend_s = 1.0
+# Arms move only while the base stands still in a walking mode, never during a walk.
+only_when_standing = true
+
+# Dex3-1 hands: position targets with a soft grip (Unitree's examples use kp 1.5, kd 0.1-0.2).
+[hands]
+rate_hz = 50
+kp = 1.5
+kd = 0.2
+# Squeeze cap: targets are clipped so kp x (target - measured) never asks for more than this.
+# A cautious starting value for first contact, not a Dex3 specification.
+max_torque_nm = 0.8
