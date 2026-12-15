@@ -655,6 +655,8 @@ def step(run, note, args, *, head=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    import g1_viewer
+    g1_viewer.options(sub.add_parser("viewer", help="Follow local trajectories and optionally chat in T3"))
     for name in ("watch", "step", "note", "finish", "status"):
         p = sub.add_parser(name)
         p.add_argument("run", type=Path)
@@ -687,6 +689,8 @@ def main():
         if name != "observe-latest":
             command.add_argument("reason")
     args = parser.parse_args()
+    if args.action == "viewer":
+        return g1_viewer.serve(args)
     run = args.run.resolve()
     if args.action == "observe-latest":
         print(json.dumps(observe_latest(run, args.after)))

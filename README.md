@@ -2,6 +2,8 @@
 
 ## G1 agent workflow
 
+[Open the live trajectory viewer guide](telemetry/VIEWER.md) for camera playback, command inspection and chat steering.
+
 Try the [simulated arm controls](telemetry/g1-arm-sim/README.md), [reviewer and pause workflow](docs/homunculus-agent-workflow.md), [real-time benchmark](telemetry/g1-arm-sim/realtime.md) and [per-trial data](telemetry/g1-arm-sim/realtime-results.csv). The [coding-agent skill](.agents/skills/homunculus/SKILL.md) includes a short G1 guide and separate command references.
 
 From the repository root on macOS or Linux, use a separate configuration directory for the simulator to avoid collisions with any installed G1 backend.

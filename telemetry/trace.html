@@ -48,8 +48,21 @@ canvas{display:block;width:100%;cursor:crosshair;touch-action:none}
 footer{color:var(--dim);font-size:12px;padding-top:12px}
 dialog{padding:0;max-width:94vw;border:none;background:transparent}dialog img{max-width:94vw;max-height:90vh;display:block;cursor:zoom-out}dialog::backdrop{background:#15120fc9}
 @media(max-width:900px){main{display:flex;flex-direction:column;height:auto;padding:8px}section{height:66dvh}aside{order:-1;max-height:48dvh}header .push,.hide,.tag{display:none}.head{flex-wrap:wrap}.line{gap:5px}.body{padding-left:2px}.pics{flex-wrap:wrap}.pics button{flex-basis:38%}}
+#runName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#liveState{color:var(--red);font-weight:600;font-size:12px;white-space:nowrap}
+#liveState.live{color:var(--green)}#goLive{color:var(--green);font-weight:600}
+#chatBox{border-top:1px solid var(--edge);padding:10px 16px 12px;background:var(--card)}
+#messages{max-height:19vh;overflow:auto;white-space:pre-wrap;font-size:13px;overflow-wrap:anywhere}
+#messages p{margin:5px 0 10px}#messages strong{color:var(--green);font-size:11px}
+#chatBox textarea{width:100%;resize:vertical;border:1px solid var(--edge);background:var(--bg);font:inherit;color:inherit;border-radius:7px;padding:9px}
+#send{background:var(--green);color:white;padding:8px 12px}
+#chatBox .row{margin-top:6px}#chatBox{margin-top:auto}#chatBox button:disabled{opacity:.6}
+#list{flex:1}#chatTitle{font-weight:600;border:0;padding:0}
+#chatInfo{font-size:11px}#chatBox small{line-height:1.25}
+#goLive[hidden],#chatBox[hidden]{display:none}
+@media(max-width:900px){#runName{max-width:26vw}header{padding:0 9px;gap:5px}#liveState{margin-left:auto}#messages{max-height:14vh}#chatBox{padding:8px}}
 </style>
-<header><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4zM8 10h1m6 0h1M12 6V2M1 11v3m22-3v3M9 15h6"/></svg><strong>G1 EDU</strong><i>/</i> Snack cart <i>/</i> Trajectory <small class="push" id="end"></small></header>
+<header><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4zM8 10h1m6 0h1M12 6V2M1 11v3m22-3v3M9 15h6"/></svg><strong>G1 EDU</strong><i>/</i> <span id="runName">Session</span> <i>/</i> Trajectory <small class="push" id="end"></small></header>
 <main><section>
 <div class="head"><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M9 18h9a3 3 0 0 0 0-6H6a3 3 0 0 1 0-6h9"/></svg>Trajectory <small id="counts"></small>
 <button id="export" class="push"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Export JSON</button></div>
@@ -71,8 +84,8 @@ dialog{padding:0;max-width:94vw;border:none;background:transparent}dialog img{ma
 <canvas id="plot"></canvas><footer id="foot"></footer></aside></main>
 <dialog id="modal"><img id="large" alt="Full frame"></dialog>
 <script>
-const {log:L,events,rows:R,frames:F,actions:A,signals:S,gaps,invalid,missing,end}=/*DATA*/;
-const $=id=>document.getElementById(id), D=R.at(-1)[0], teal='#347451', orange='#bc612b';
+let {log:L,events,rows:R,frames:F,actions:A,signals:S,gaps,invalid,missing,end}=/*DATA*/;
+let D=R.at(-1)[0],following=false;const $=id=>document.getElementById(id), teal='#347451', orange='#bc612b';
 const fmt=(t,p=0)=>String(Math.floor(t/60)).padStart(2,'0')+':'+(Math.floor(t*10**p)% (60*10**p)/10**p).toFixed(p).padStart(p?3+p:2,'0');
 function before(arr,t){let l=0,h=arr.length;while(l<h){let m=(l+h)>>1;if(arr[m][0]<=t)l=m+1;else h=m}return l-1}
 const fields=['Forward · m','Left · m','Heading · °','Speed · m/s','Turn rate · rad/s',...S.map(([g,k,n])=>n.replace(/_joint$/,'').replaceAll('_',' ')+' · '+(k==='positions'?'rad':'rad/s'))];
@@ -92,8 +105,9 @@ function canvas(id){
  let c=el.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);c.font='11px monospace';c.fillStyle='#526671';
  return [c,w,h]
 }
-const valid=R.filter(r=>r[1]!=null),bounds=k=>[Math.min(...valid.map(r=>r[k])),Math.max(...valid.map(r=>r[k]))];
-const [xmin,xmax]=bounds(1),[ymin,ymax]=bounds(2);
+let xmin=0,xmax=0,ymin=0,ymax=0;
+function bounds(rows){for(const [,x,y] of rows)if(x!=null){xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y)}}
+bounds(R);
 function map(r){
  const [c,w,h]=canvas('path'),scale=Math.min((w-74)/(xmax-xmin||1),(h-60)/(ymax-ymin||1));
  const X=x=>w/2+(x-(xmin+xmax)/2)*scale,Y=y=>h/2-(y-(ymin+ymax)/2)*scale;
@@ -111,7 +125,7 @@ function map(r){
  c.fillStyle=orange;c.strokeStyle='white';c.lineWidth=2;c.beginPath();c.moveTo(15,0);c.lineTo(-10,-10);c.lineTo(-6,0);c.lineTo(-10,10);c.closePath();c.fill();c.stroke();c.restore()
 }
 function chart(){
- const [c,w,h]=canvas('plot'),span=+$('zoom').value||D;
+ const [c,w,h]=canvas('plot'),span=+$('zoom').value||D||1;
  lo=Math.max(0,Math.min(D-span,t-span/2));hi=Math.min(D,lo+span);
  const a=Math.max(0,before(R,lo)),b=Math.min(R.length-1,before(R,hi)+1),v=R.slice(a,b+1).map(r=>r[j]).filter(n=>n!=null);
  let min=v.length?Math.min(...v):0,max=v.length?Math.max(...v):1;
@@ -130,6 +144,7 @@ function draw(){
  i=before(R,t);j=+$('signal').value;
  const r=t-R[i][0]>.2?null:R[i],f=before(F,t);
  if(f!==fi){fi=f;if(f>=0)$('photo').src=F[f][1];$('photo').style.visibility=f<0?'hidden':'visible'}
+ $('prev').disabled=$('next').disabled=!F.length;
  $('frame').textContent=(f+1)+' / '+F.length;
  $('stamp').textContent=f<0?'Before first image':fmt(F[f][0],2)+'  ·  '+(t-F[f][0]).toFixed(2)+' s earlier';
  $('time').textContent=fmt(t,2);$('seek').value=t;
@@ -139,9 +154,9 @@ function draw(){
  highlight(idx);
 }
 function pause(){playing=false;$('play').textContent='▶ Play'}
-function seek(s){pause();t=Math.max(0,Math.min(D,s));draw()}
+function seek(s){following=false;pause();t=Math.max(0,Math.min(D,s));draw()}
 function animate(now){if(!playing)return;t=Math.min(D,t+(now-last)*parseFloat($('speed').value)/1000);last=now;draw();if(t===D)pause();else requestAnimationFrame(animate)}
-$('play').onclick=()=>{if(playing)return pause();if(t===D)t=0;playing=true;last=performance.now();$('play').textContent='Ⅱ Pause';requestAnimationFrame(animate)};
+$('play').onclick=()=>{following=false;if(playing)return pause();if(t===D)t=0;playing=true;last=performance.now();$('play').textContent='Ⅱ Pause';requestAnimationFrame(animate)};
 $('prev').onclick=()=>seek(F[Math.max(0,fi-1)][0]);$('next').onclick=()=>seek(F[Math.min(F.length-1,fi+1)][0]);
 $('jump').disabled=!A.length;
 $('jump').onclick=()=>go((before(A,t)+1)%A.length);
@@ -254,6 +269,10 @@ function jumpStep(n,scroll=true){
  if(scroll)list.scrollTop+=items[n].getBoundingClientRect().top-list.getBoundingClientRect().top-48;
  history.replaceState(null,'','#step-'+(n+1))
 }
+function rebuild(){
+const open=[...folded],offset=list.scrollTop;
+folded.clear();active=-2;list.replaceChildren();$('bars').replaceChildren();
+items.length=bars.length=searchable.length=0;
 L.forEach((s,n)=>{
  const item=node(list,'article'),b=node(item,'button',null,'line');
  items.push(item);b.setAttribute('aria-expanded','false');
@@ -263,7 +282,7 @@ L.forEach((s,n)=>{
  node(b,'span',tool?'🛠️':'💬');
  node(b,'span',tool?s.argv.join(' '):s.note,'preview');
  if(fail)node(b,'span',s.outcome?.state==='cancelled'?'Cancelled':'Failed','fail');
- else if(s.pending)node(b,'span','Unresolved','tag');
+ else if(s.pending)node(b,'span',s.liveState||'Unresolved','tag');
  else if(s.action!=null)node(b,'span','Completed','ok');
  else if(s.argv.includes('--dry-run'))node(b,'span','Dry run','tag');
  if(s.duration)node(b,'small',s.duration.toFixed(1)+'s','hide');
@@ -278,6 +297,10 @@ L.forEach((s,n)=>{
  bar.setAttribute('aria-label',bar.title);bar.onclick=()=>jumpStep(n)
 });
 node(list,'p','No matching steps.','muted').id='empty';
+for(const n of open)if(items[n])expand(n,true);
+filter();list.scrollTop=offset;
+}
+rebuild();
 $('query').oninput=filter;
 [...$('tabs').children].slice(0,5).forEach((b,k)=>b.onclick=()=>{mode=k;filter();list.scrollTop=0});
 $('fold').onclick=()=>[...folded].forEach(n=>expand(n,false));
@@ -294,5 +317,7 @@ function start(){
  jumpStep(L[n]?n:Math.max(0,L.findIndex(x=>x.action===4)));
  if(t===0)draw()
 }
+const initialStep=location.hash;
 onhashchange=start;onresize=draw;filter();start();
+/*LIVE*/
 </script></html>
