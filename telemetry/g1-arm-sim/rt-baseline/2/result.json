@@ -1,0 +1,20 @@
+{
+  "mode": "baseline",
+  "batch_ms": 3.3,
+  "append_ms": 9.18,
+  "cue_to_image_ms": 30.3,
+  "image_to_request_ms": 0.4,
+  "request_to_controller_ms": 31.8,
+  "controller_to_confirm_ms": 870.3,
+  "cue_to_confirm_ms": 932.8,
+  "cue_to_request_cm": 0.86,
+  "request_to_confirm_cm": 1.7,
+  "cue_to_confirm_cm": 2.56,
+  "goals_started": 1,
+  "goals_completed": 0,
+  "median_tick_ms": 20.0,
+  "max_tick_ms": 25.89,
+  "fallen": false,
+  "reviewed_frame": "obs-6",
+  "sim_to_wall_ratio": 1.0021
+}

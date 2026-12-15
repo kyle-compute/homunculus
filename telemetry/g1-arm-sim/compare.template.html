@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G1 · Four ways to start a 5 cm lift</title>
+<style>
+body{margin:0;font:14px/1.4 var(--font-sans,system-ui);color:var(--foreground,#26313e)}
+main{max-width:900px;margin:auto}
+header{font-size:17px;font-weight:550}
+p{font-size:13px;color:var(--muted-foreground,#697684);margin:4px 0 10px}
+section{display:grid;grid-template-columns:1.4fr 1fr;align-items:center;gap:13px}
+svg{width:100%;height:300px;display:block}
+svg text{font:13px var(--font-sans,system-ui);fill:currentColor}
+button{background:none;display:block;width:100%;padding:8px 9px;cursor:pointer;border-radius:7px;color:inherit;text-align:left;border:1px solid transparent;font:inherit}
+button:hover,button[aria-pressed=true]{border-color:var(--border,#bbc6cd);background:var(--secondary,#eef3f6)}
+button small{display:block;margin-left:18px;color:var(--muted-foreground,#65717d)}
+i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
+footer{font-size:13px;line-height:1.5}
+@media(max-width:590px){section{grid-template-columns:1fr;gap:0}svg{height:245px}button{font-size:13px;padding:5px}nav{display:grid;grid-template-columns:1fr 1fr;margin-bottom:8px}}
+</style></head>
+<body><main><header>Same 5 cm lift, four starting poses</header><p>Simulated right hand, side view. Select a setup to highlight its path.</p>
+<section><svg viewBox="0 0 390 280" role="img" aria-label="Measured displacement in centimetres, relative to each starting point"></svg><nav></nav></section>
+<footer id="result" aria-live="polite"></footer><p>Each line starts after the setup move and includes settling. The dot marks the final wrist tool position. Sideways motion is omitted.</p></main>
+<script>
+const trials=/*TRIALS*/;
+const names=['Resting arm','7 cm forward','4 cm forward, 2 cm up','7 cm forward, 5 cm up'];
+const colors=['var(--chart-1,#bc552a)','var(--chart-4,#9270c7)','var(--chart-2,#118873)','var(--chart-3,#357acc)'];
+const svg=document.querySelector('svg'),nav=document.querySelector('nav');
+const X=x=>310+x*37,Y=z=>223-z*37;
+let grid='';
+for(let y=0;y<=5;y++)grid+='<path d="M51 '+Y(y)+'H355" stroke="currentColor" opacity=".13"/><text x="38" text-anchor="end" y="'+(Y(y)+4)+'">'+y+'</text>';
+for(let x=-7;x<=1;x++)grid+='<path d="M'+X(x)+' 27V223" stroke="currentColor" opacity=".11"/><text text-anchor="middle" x="'+X(x)+'" y="243">'+x+'</text>';
+grid+='<text x="28" y="16">Up (cm)</text><text x="55" y="267">← Backward</text><text x="355" text-anchor="end" y="267">Forward (cm) →</text><path d="M310 223V38" fill="none" stroke="currentColor" stroke-dasharray="4 4"/><circle cx="310" cy="38" r="8" fill="none" stroke="currentColor"/><text x="310" y="16" text-anchor="middle">Target</text>';
+const rows=Object.values(trials);
+function show(n){
+ svg.innerHTML=grid+rows.map(({points},i)=>{
+ const p=points.at(-1);
+ return '<g opacity="'+(i===n?1:.36)+'"><polyline stroke="'+colors[i]+'" fill="none" stroke-width="'+(i===n?3.5:2)+'" stroke-linejoin="round" points="'+points.map(([x,z])=>X(x)+','+Y(z)).join(' ')+'"/><circle cx="'+X(p[0])+'" cy="'+Y(p[1])+'" r="4" fill="'+colors[i]+'"/></g>'
+ }).sort((a,b)=>Number(a.includes('opacity="1"'))-Number(b.includes('opacity="1"'))).join('');
+ [...nav.children].forEach((el,i)=>el.setAttribute('aria-pressed',i===n));
+ const {points,result}=rows[n],back=Math.max(...points.map(p=>-p[0]));
+ document.getElementById('result').textContent='The hand moved up '+points.at(-1)[1].toFixed(2)+' cm and swept as far as '+back.toFixed(2)+' cm backward. '+(result==='failed'?'The controller stopped the lift after the path error exceeded 6 cm.':'The controller accepted the lift.');
+}
+rows.forEach(({points,result},i)=>{
+ const b=document.createElement('button');
+ b.innerHTML='<i style="background:'+colors[i]+'"></i>'+names[i]+'<small>'+(result==='failed'?'Stopped':'Reached')+' · '+points.at(-1)[1].toFixed(2)+' cm up</small>';
+ b.onclick=()=>show(i);nav.appendChild(b);
+});
+show(2);
+</script></body></html>

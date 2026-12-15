@@ -1,5 +1,23 @@
 # homunculus
 
+## G1 agent workflow
+
+Try the [simulated arm controls](telemetry/g1-arm-sim/README.md), [reviewer and pause workflow](docs/homunculus-agent-workflow.md), [real-time benchmark](telemetry/g1-arm-sim/realtime.md) and [per-trial data](telemetry/g1-arm-sim/realtime-results.csv). The [coding-agent skill](.agents/skills/homunculus/SKILL.md) includes a short G1 guide and separate command references.
+
+From the repository root on macOS or Linux, use a separate configuration directory for the simulator to avoid collisions with any installed G1 backend.
+
+```sh
+export HOMUNCULUS_HOME="$PWD/.venv/sim-home"
+uv sync --locked --all-packages --extra mujoco
+source .venv/bin/activate
+python -m unittest discover -s telemetry -p 'test_g1*.py'
+./telemetry/arm right ready lift 5cm
+```
+
+These commands run locally without a physical robot session. MuJoCo Menagerie may download model meshes on first use. The [physical G1 handoff](telemetry/G1-HANDOFF.md) requires a separately configured robot and operator. This branch's workspace pause mechanism applies to commands sent through the tracker. Hardware stopping behavior has not been qualified.
+
+## Overview
+
 One command-line tool, `homunculus`, for driving different robots and simulators through the same
 commands. You ask a robot what it can do, read what it measures, take control, request a
 movement, and stop it. The commands are the same whichever backend runs the robot.

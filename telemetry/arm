@@ -1,0 +1,5 @@
+#!/bin/sh
+# This entry point only runs the in-process G1 simulation.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+exec "$root/.venv/bin/python" -B "$root/telemetry/sim_arm.py" "$@"

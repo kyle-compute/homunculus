@@ -1,0 +1,58 @@
+{
+  "kind": "Offline test with the Homunculus fake backend. Simulation time was held for coding agent review of a recorded frame.",
+  "intent": {
+    "time_ns": 1797298779931497000,
+    "purpose": "Review recorded right hand approach to raspberry fig bars. Test service uses dummy hand motion.",
+    "commands": [
+      [
+        "arm",
+        "left",
+        "shape",
+        "fist"
+      ],
+      [
+        "arm",
+        "left",
+        "open"
+      ]
+    ],
+    "after": null
+  },
+  "decision": {
+    "time_ns": 1797298794834743000,
+    "action": "stop",
+    "observation_id": "offline-1671",
+    "reason": "The right fingers appear below the front wire rail beneath the pink fig bars. The blurred view does not establish clearance above the shelf lip.",
+    "request_id": "dd94959093124883b718f68c32428444"
+  },
+  "elapsed_including_launch_s": 14.903246,
+  "controller_operation": {
+    "operation_id": "op-f09bcfbc6f64",
+    "kind": "stop",
+    "robot_id": "offline",
+    "principal": "test",
+    "state": "succeeded",
+    "context_id": "ctx-4c06bdcab7bd",
+    "new_context_id": null,
+    "resources": {
+      "base": "ready",
+      "left_hand": "ready"
+    },
+    "reason": null,
+    "detail": null,
+    "outcome": {},
+    "requested_time_ns": "240000000",
+    "finished_time_ns": "440000000"
+  },
+  "observed_states": [
+    {
+      "before": "executing",
+      "after": "cancelled"
+    },
+    {
+      "before": "accepted",
+      "after": "cancelled",
+      "activated": false
+    }
+  ]
+}

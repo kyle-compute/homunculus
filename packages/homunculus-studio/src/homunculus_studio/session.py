@@ -641,10 +641,15 @@ def _open_local_driver(spec: LocalLaunch, studio_home: Path, cache_dir: Path) ->
         clock_mode: Literal["stepped", "realtime"] = spec.clock_mode
         manual_clock: ManualClock | None = None
         if spec.backend is not None:
+            defaults = {"cameras": str(spec.cameras)} if spec.cameras is not None else {}
+            if spec.backend == "g1":
+                defaults.update(clock_mode=spec.clock_mode, authoring="true")
+                if spec.scene is not None:
+                    defaults["scene"] = str(spec.scene)
             backends = load_backends(
                 spec.backend,
                 spec.backend_args,
-                defaults={"cameras": str(spec.cameras)} if spec.cameras is not None else None,
+                defaults=defaults,
             )
             for b in backends.values():
                 resources.enter_context(b)

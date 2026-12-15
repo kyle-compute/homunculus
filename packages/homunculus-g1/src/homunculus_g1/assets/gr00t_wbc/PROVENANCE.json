@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/NVlabs/GR00T-WholeBodyControl",
+  "commit": "45c03facbf848e0c743091b7d9c17952096ff908",
+  "source_directory": "decoupled_wbc/sim2mujoco/resources/robots/g1",
+  "weights_license": "NVIDIA Open Model License",
+  "code_license": "Apache-2.0",
+  "attribution": "Licensed by NVIDIA Corporation under the NVIDIA Open Model License.",
+  "files": {
+    "GR00T-WholeBodyControl-Balance.onnx": "f645da599d4ca3d29ed273c8f4712620bb680d34977469ca3aeabe5bb9631c18",
+    "GR00T-WholeBodyControl-Walk.onnx": "7c82255b6905ffcc4468fa7f8ddcf7b70db168cf1042107ccab887cb6a8e5407",
+    "g1_gear_wbc.yaml": "31226a224ca8450e89d9ce17d5cb31c052192a9cbfedc8d145f1cb95627ac7a2",
+    "LICENSE": "24ab66be50d1aca4fc5e029ef76ce4ceaac6557ea21665caf4b140695a76ffee"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "mode": "drain",
+  "batch_ms": 3.4,
+  "append_ms": 4.04,
+  "cue_to_image_ms": 117.1,
+  "image_to_request_ms": 4.7,
+  "request_to_controller_ms": null,
+  "controller_to_confirm_ms": null,
+  "cue_to_confirm_ms": 3339.5,
+  "cue_to_request_cm": 2.06,
+  "request_to_confirm_cm": 54.56,
+  "cue_to_confirm_cm": 56.62,
+  "goals_started": 1,
+  "goals_completed": 1,
+  "median_tick_ms": 20.05,
+  "max_tick_ms": 28.49,
+  "fallen": false,
+  "reviewed_frame": null,
+  "sim_to_wall_ratio": 1.0015
+}

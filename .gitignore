@@ -13,3 +13,13 @@ MUJOCO_LOG.TXT
 .ruff_cache/
 .mypy_cache/
 .DS_Store
+
+# Private G1 runs, control state and credentials
+.robot-token
+/telemetry/.g1-edu-control/
+/telemetry/*/
+!/telemetry/fonts/
+!/telemetry/g1-arm-sim/
+/telemetry/g1-arm-sim/rt-*/*/frames/*
+!/telemetry/g1-arm-sim/rt-review/2/frames/0011.jpg
+/telemetry/g1-arm-sim/rt-*/*/.g1-edu-control/
