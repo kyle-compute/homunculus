@@ -55,14 +55,3 @@ The reviewer helper needs no robot credentials. It posts a request the superviso
 | Operator has reviewed conditions | `resume-after-review` | Verify the pause ID, post-stop frame reference, fresh measurements and standstill. Unlock planning only. Submit new goals from the measured pose. |
 
 The tracker persists the pause across processes and recording directories. The check applies to this workspace’s tracker. An unrelated Homunculus client does not consult it. Cancelling the pending queue is a series of requests, so a successor can begin during cancellation. For a known decision point, simply end the batch there. Use the handset immediately in an emergency.
-
-## Evidence and framework scope
-
-In an [offline trial](homunculus-reviewer-test.json), a separate coding agent inspected a private snack-cart frame and requested a stop because the fingers appeared below the wire rail. The fake service cancelled the active test motion and its successor. The test clock was held while the agent reviewed the image. The request arrived about 15 wall seconds after the plan was published, including agent startup. This tests the control path only. A reviewer can miss an entire short motion. The [real-time follow-up](../telemetry/g1-arm-sim/realtime.md) measured that delay with a moving simulated robot.
-
-Next, move the behavior shared by every robot into the [Homunculus service](../src/homunculus/runtime.py). The following changes are design scope, not deployed capabilities.
-
-1. Give the planner a single structured batch request with a stable request ID, dependencies, per-call outcomes and a cursor for the next observation. Keep pose offsets relative until dispatch. Repeating a request after a lost reply must return the original IDs.
-2. Issue a session-scoped reviewer credential for permitted observations and stop requests only. Tests should reject motion, resume, management and access to any other session. An agent host should attach images directly from the selected sensor.
-3. Put pause and admission under the same runtime lock. Freezing new admissions and removing pending goals must be one operation, including when another client is submitting. Preserve the pause across reconnects, invalidate older plans, and require positive stop evidence before resuming.
-4. Run the same tests on the fake backend, in MuJoCo and under supervised hardware qualification. Measure actual frame age, detection delay, stopping distance and behavior on lost connections. Software supervision cannot replace the physical operator.

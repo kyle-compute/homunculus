@@ -49,8 +49,8 @@ The tracker reuses its own session and logs the results. Each successor depends 
 
 - `cancel-pending` trims queued goals. `pause-after-current` also blocks submissions and waits for idle. Both take RUN and a reason. Use only if continuing is clear. Cancellation is incremental.
 - For hazards use `"$G" stop-and-confirm "$RUN" "reason"`. Check controller confirmation and standstill. Use the handset immediately in an emergency. Stopping the recorder is not a physical stop.
-- After fresh operator clearance, run `observe-latest`, inspect a post-stop image, then `resume-after-review "$RUN" "$STOP_ID" "review details" --frame "$OBS_ID"`. Replan from measurements. No old goals resume. The pause applies to this tracker, not independent clients.
+- After fresh operator clearance, run `observe-latest`, inspect a post-stop image, then `resume-after-review "$RUN" "$STOP_ID" "review details" --frame "$OBS_ID"`. Replan from measurements. No old goals resume. The pause covers commands sent through this tracker.
 
-## Finish when requested
+## Session end
 
-Use `note` for unrecorded operator actions and decisions. Confirm final standstill. Close any remaining owned session with `step "$RUN" "Release" session close`. Run `finish "$RUN"`, collect the watcher exit and verify `finished`. Preserve raw files. Deliver a trajectory plot, chronological action log, contact sheet and summary with requested and measured movement, failures, stops and coverage gaps. Build the interactive replay with `python3 telemetry/build_trace.py "$RUN"`.
+Recording continues across turns. The tracker logs commands and measurements automatically. When the user ends the session, follow the [closeout guide](G1-CLOSEOUT.md) once to release control and deliver the replay and report.
