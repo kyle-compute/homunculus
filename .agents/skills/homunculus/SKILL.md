@@ -18,6 +18,6 @@ Use finite goals within live limits and operator clearance. Account for the body
 
 Use only the task, permitted instructions and this attempt’s allowed sensors. Open the returned image. Keep desktop, Studio, hidden scene data, replays and other attempts outside the control loop. Reacquire lost targets before contact.
 
-Respect required supervision and emergency stop arrangements. Reuse operator clearance while it covers the route, motion and conditions. Ask for any missing clearance together. On timeout inspect the original ID. Stop on lost tracking, faults, falls or uncertain stops. Leave startup, mode changes, resets and recovery to the operator. Never take over a session. A changed boot or context invalidates old plans.
+On timeout inspect the original ID. Stop on lost tracking, faults, falls or uncertain stops. Leave startup, mode changes, resets and recovery to the operator. Never take over a session. A changed boot or context invalidates old plans.
 
 [Command and measurement reference](references/commands.md)

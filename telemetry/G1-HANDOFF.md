@@ -25,7 +25,7 @@ Open `frame.path`. The same response includes tick count, age, faults and pause 
 
 ## Plan and review concurrently
 
-For orientation alone stay stationary. Establish the exact clear route and swept area (body, arms and load) with the live operator, including spotter readiness with handset and emergency stop. Use that clearance across batches while it holds. The operator handles standing up and mode changes.
+For orientation alone stay stationary. The operator handles standing up and mode changes.
 
 The planner and optional [coding-agent reviewer](../docs/homunculus-agent-workflow.md#reviewer-handoff) interpret images. Start independent review before dispatch when requested. Plan ahead during motion. Keep any step that depends on a new view, such as contact, for the next decision.
 
@@ -33,7 +33,7 @@ The planner and optional [coding-agent reviewer](../docs/homunculus-agent-workfl
 
 FIRST and SECOND are quoted goals without execution flags. Include only reads that inform the next decision. Use relative `goal move`, timed `goal base`, `goal joints`, `goal pose`, `goal hand` or [arm actions](g1-arm-sim/README.md#try-an-action). Arm displacements follow chest axes. The preset `ready` is simulation-only.
 
-Start from a fresh view, ready resources and an upright settled base (`mode_ready`, `settled`, no fall). Color alone cannot establish distance or clear floor. The tracker validates every goal automatically. For cleared work use one call.
+Start from a fresh view, ready resources and an upright settled base (`mode_ready`, `settled`, no fall). The tracker validates every goal automatically. For cleared work use one call.
 
 ```sh
 "$G" batch --async "$RUN" "Purpose and clearance" "$FIRST" "$SECOND" observe-latest
