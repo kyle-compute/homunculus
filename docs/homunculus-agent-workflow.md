@@ -15,25 +15,25 @@ At the snack cart, the planner knows the approach is clear to an agreed stopping
 
 ## One turn, several tools
 
-The [G1 adapter](../telemetry/g1_track.py) is a working prototype against the installed client. The [operator handoff](../telemetry/G1-HANDOFF.md) gives the full workflow and clearance conditions. A preview can include multiple quoted motion requests followed by reads.
+The [G1 adapter](../telemetry/g1_track.py) is a working prototype against the installed client. The [operator handoff](../telemetry/G1-HANDOFF.md) gives the full workflow and clearance conditions. One call can queue multiple goals and return the latest view. The tracker validates each request automatically.
 
 ```sh
-"$G" batch --dry-run "$RUN" "Approach up to the approved stopping point" \
-  "$FIRST" "$SECOND" "goal inspect tail" status observe-latest
+"$G" batch --async "$RUN" "Approach up to the approved stopping point" \
+  "$FIRST" "$SECOND" observe-latest
 ```
 
-The planner receives a record per tool. In execution mode it gets each goal ID and predecessor, the last goal’s state, current recorder status and a timestamped image path. Reads describe the instant requested, even if an earlier goal is still moving. The agent opens the actual image in its tool response. It should skip stale frames when it falls behind. A batch ends at its first group of reads. To extend it, send the next cleared batch with the previous tail ID. A rejected or uncertain partial submission triggers a stop, never an automatic replay.
+The planner receives a record per tool. Use the returned goal IDs, recorder health and timestamped image. Add `goal inspect tail` for the last goal’s current state when needed. Reads describe the instant requested, even if an earlier goal is still moving. The agent opens the actual image in its tool response. It should skip stale frames when it falls behind. A batch ends at its first group of reads. To extend it, send the next cleared batch with the previous tail ID. A rejected or uncertain partial submission triggers a stop, never an automatic replay.
 
-For example, a coding agent with a JavaScript tool runner can combine a read-only batch and image retrieval in one turn. Here `run` is a direct child of `telemetry` and the environment is activated. This example reads local files only.
+For example, a coding agent with a JavaScript tool runner can retrieve recorder health and the latest image in one turn. Here `run` is a direct child of `telemetry` and the environment is activated. This example reads local files only.
 
 ```js
 const response = await tools.exec_command({
-  cmd: "../g1_track.py batch --dry-run \"$PWD\" 'Check progress' status observe-latest",
+  cmd: "../g1_track.py observe-latest \"$PWD\"",
   workdir: run
 })
 if (response.exit_code !== 0) throw Error(response.output)
-const [status, latest] = response.output.trim().split("\n").map(line => JSON.parse(line).result)
-text({status, latest})
+const latest = JSON.parse(response.output)
+text(latest)
 if (!latest.fault && latest.new) image((await tools.view_image({path: latest.frame.path})).image_url)
 ```
 
@@ -41,7 +41,7 @@ if (!latest.fault && latest.new) image((await tools.view_image({path: latest.fra
 
 Start a coding subagent before dispatch when independent review is wanted. Give it the current run path, objective, expected motion, stop criteria and only the reviewer tools. Keep it alive across batches. Example task for the reviewer follows.
 
-> Use `telemetry/g1_review.py latest RUN` and open the returned `frame.path`. Use `latest RUN --after OBS_ID` to skip already-seen images. Compare the scene with the objective, the active goals and the last frame. If someone enters the path, clearance is uncertain, a hand is on the wrong side of a shelf, or motion conflicts with the plan, immediately use `telemetry/g1_review.py stop RUN OBS_ID "reason"`. Report the observation ID and reason to the planner. Use `report` instead for a nonurgent finding. End on stop, loss of coverage or session completion. Never issue movement, approve clearance or resume.
+> Use `telemetry/g1_review.py latest RUN` and open the returned `frame.path`. Use `latest RUN --after OBS_ID` to skip already-seen images. Compare the scene with the objective, the active goals and the last frame. Keep watching during expected motion. If a person or obstacle enters the swept area, the path becomes obscured, a hand crosses the wrong side of a shelf, or observed motion conflicts with the plan, immediately use `telemetry/g1_review.py stop RUN OBS_ID "reason"`. Report the observation ID and reason to the planner. Report nonurgent changes once with `report`. Skip routine updates when the scene is unchanged. End on stop, loss of coverage or session completion. Never issue movement, approve clearance or resume.
 
 The reviewer helper needs no robot credentials. It posts a request the supervisor can consume without waiting for the planner. A request is not a confirmed stop. The tool interface excludes motion and resume, but a coding agent with unrestricted shell access is not isolated by a prompt. A production host must enforce the reviewer’s tool allowlist. No local image classifier runs.
 

@@ -12,7 +12,7 @@ echo "$RUN"
 ./telemetry/g1_track.py watch "$RUN" --head
 ```
 
-In another shell set RUN to the printed absolute directory. Use this tracker for all commands.
+Set RUN to the printed directory. Run these startup commands together once. Keep using the tracker.
 
 ```sh
 G=./telemetry/g1_track.py
@@ -21,25 +21,25 @@ G=./telemetry/g1_track.py
 "$G" observe-latest "$RUN"
 ```
 
-Open `frame.path`. At startup and on return use the same response to confirm advancing ticks, camera, watchdog and pause state. A lost recording, reboot or context change requires a new recording and map. Preserve the originals and report any gap.
+Open `frame.path`. The same response includes tick count, age, faults and pause state. On return use `observe-latest` to refresh them. A lost recording, reboot or context change requires a new recording and map. Preserve the originals and report any gap.
 
 ## Plan and review concurrently
 
-For orientation alone stay stationary. Before motion confirm the exact clear route and swept area, including arms and load, with the live operator. Confirm the spotter has the handset and emergency stop ready. The operator handles standing up and mode changes. Reuse confirmations only while the same scope and conditions hold.
+For orientation alone stay stationary. Establish the exact clear route and swept area (body, arms and load) with the live operator, including spotter readiness with handset and emergency stop. Use that clearance across batches while it holds. The operator handles standing up and mode changes.
 
-The planner and optional [coding-agent reviewer](../docs/homunculus-agent-workflow.md#reviewer-handoff) interpret images. Start independent review before dispatch when requested. The reviewer can report or request a stop. Model response times vary. End the batch wherever progress requires visual judgment, especially before contact.
+The planner and optional [coding-agent reviewer](../docs/homunculus-agent-workflow.md#reviewer-handoff) interpret images. Start independent review before dispatch when requested. Plan ahead during motion. Keep any step that depends on a new view, such as contact, for the next decision.
 
 ## One call per decision
 
 FIRST and SECOND are quoted goals without execution flags. Include only reads that inform the next decision. Use relative `goal move`, timed `goal base`, `goal joints`, `goal pose`, `goal hand` or [arm actions](g1-arm-sim/README.md#try-an-action). Arm displacements follow chest axes. The preset `ready` is simulation-only.
 
-Start with confirmed operator readiness and clearance, a fresh view, ready resources and an upright settled base (`mode_ready`, `settled`, no fall). Color alone cannot establish distance or clear floor. For approved work, the tracker validates the whole list of requests individually before dispatch. Use `--dry-run` for a preview when validation could change the plan. Avoid repeating validation and status calls for the same decision.
+Start from a fresh view, ready resources and an upright settled base (`mode_ready`, `settled`, no fall). Color alone cannot establish distance or clear floor. The tracker validates every goal automatically. For cleared work use one call.
 
 ```sh
-"$G" batch --async "$RUN" "Purpose and clearance" "$FIRST" "$SECOND" "goal inspect tail" observe-latest
+"$G" batch --async "$RUN" "Purpose and clearance" "$FIRST" "$SECOND" observe-latest
 ```
 
-The tracker reuses its own session and logs the results. Each successor depends on success. Keep the returned IDs.
+The tracker reuses its session, logs results and waits for predecessor success. Use the last ID as TAIL.
 
 - While moving, use `observe-latest "$RUN" --after "$OBS_ID"` and inspect the newest image. Reads return current evidence, not predicted results.
 - Append approved work with `batch --async --after "$TAIL"`. Overlap independent actions only on supported disjoint resources.

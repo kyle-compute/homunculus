@@ -4,7 +4,6 @@ import argparse
 import json
 import math
 import os
-from pathlib import Path
 import shlex
 import signal
 import subprocess
@@ -12,12 +11,15 @@ import sys
 import threading
 import time
 import uuid
+from functools import partial
+from pathlib import Path
+
+import g1_guard as guard
+from g1_arm import plan, tracked_goal
+from g1_review import snapshot
 
 from homunculus.client import RobotClient, TargetStore
-from homunculus.models import GoalSpec, TERMINAL_GOAL_STATES
-from g1_arm import plan, tracked_goal
-import g1_guard as guard
-from g1_review import snapshot
+from homunculus.models import TERMINAL_GOAL_STATES, GoalSpec
 
 TARGET = "g1-edu"
 CLI = Path(sys.executable).with_name("homunculus")
@@ -61,11 +63,19 @@ def camera(run, target, context, done):
                 previous = stamp
                 path = next(p for p in files if image.handle in p.name)
                 exposure = requested - max(0, int(obs.issued_time_ns) - stamp)
-                guard.write(run / "latest.json", dict(context_id=context, time_ns=exposure,
-                            observation_id=obs.observation_id, capture_ns=stamp, file=str(path.relative_to(run))))
+                guard.write(
+                    run / "latest.json",
+                    {
+                        "context_id": context,
+                        "time_ns": exposure,
+                        "observation_id": obs.observation_id,
+                        "capture_ns": stamp,
+                        "file": str(path.relative_to(run)),
+                    },
+                )
                 delay = 0.5
             except Exception as e:
-                guard.write(run / "latest.json", dict(error=str(e)))
+                guard.write(run / "latest.json", {"error": str(e)})
                 log(run / "camera.jsonl", error=str(e))
                 delay = 1
             done.wait(delay)
@@ -77,30 +87,33 @@ def watch(run, head):
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: done.set())
     target = TargetStore().get(TARGET)
-    status = dict(start_ns=time.time_ns(), ticks=0, events=0, gaps=0, invalid=0, state="starting")
+    status = {"start_ns": time.time_ns(), "ticks": 0, "events": 0, "gaps": 0, "invalid": 0, "state": "starting"}
     worker = None
     supervisor = None
     try:
         with RobotClient(target, timeout_s=5, retries=0) as c:
             d = identity(c)
             save(run / "description.json", d.model_dump(mode="json"))
+            monitor = guard.TickMonitor(d)
+            previously_idle = guard.idle_resources(d.resources)
             event = max((e.sequence for e in c.events()), default=0)
             seq = c.ticks(limit=0).latest_sequence
             status.update(boot_id=d.boot_id, context_id=d.context_id, initial_tick=seq, initial_event=event)
             if head and any(s.id == "head" and s.kind == "camera" for s in d.sensors):
                 save(run / "status.json", status)
-                supervisor = subprocess.Popen([sys.executable, str(Path(__file__).with_name("g1_supervise.py")), str(run)],
-                                              start_new_session=True)
+                supervisor = subprocess.Popen(
+                    [sys.executable, str(Path(__file__).with_name("g1_supervise.py")), str(run)], start_new_session=True
+                )
                 worker = threading.Thread(target=camera, args=(run, target, d.context_id, done), daemon=True)
                 worker.start()
             with (run / "ticks.jsonl").open("x") as ticks, (run / "events.jsonl").open("x") as events:
                 while True:
                     done.wait(.2)
                     last = done.is_set() or (run / "finish").exists()
+                    batch = c.ticks(after=seq)
                     current = identity(c)
                     if (current.boot_id, current.context_id) != (d.boot_id, d.context_id):
                         raise RuntimeError("G1 boot or context changed. Begin a new run.")
-                    batch = c.ticks(after=seq)
                     if batch.latest_sequence < seq:
                         raise RuntimeError("Measurement counter reset")
                     fault = next((r.fault or r.condition for r in current.resources
@@ -110,10 +123,14 @@ def watch(run, head):
                     if supervisor and supervisor.poll() is not None:
                         fault = "supervisor exited"
                         trip_if_owned(run, fault)
+                    idle = guard.idle_resources(current.resources)
                     for t in batch.ticks:
-                        fault = fault or guard.tick_fault(t)
                         if t.context_id != d.context_id:
                             raise RuntimeError("Measurement context changed")
+                        old_hold = monitor.hold
+                        fault = fault or monitor.check(t, idle=idle and previously_idle)
+                        if monitor.hold != old_hold:
+                            log(run / "feedback.jsonl", sequence=t.sequence, hold=monitor.hold)
                         if t.sequence != seq + 1:
                             log(run / "gaps.jsonl", after_tick=seq, next_tick=t.sequence)
                             status["gaps"] += 1
@@ -123,6 +140,8 @@ def watch(run, head):
                         status["invalid"] += int(any(k not in t.samples or not t.samples[k].valid
                             for k in ("base", "left_arm", "right_arm", "left_hand", "right_hand")))
                     ticks.flush()
+                    previously_idle = idle
+                    status["hold"] = monitor.hold
                     if batch.ticks:
                         status["last_tick_ns"] = time.time_ns()
                         base = batch.ticks[-1].samples.get("base")
@@ -192,8 +211,8 @@ def relative_pose(run, base):
             a, b = start["values"]["positions"], base["values"]["positions"]
             dx, dy = b["x_m"] - a["x_m"], b["y_m"] - a["y_m"]
             c, s = math.cos(a["yaw_rad"]), math.sin(a["yaw_rad"])
-            return dict(forward_m=round(c*dx + s*dy, 4), left_m=round(c*dy - s*dx, 4),
-                        yaw_deg=round(math.degrees(math.remainder(b["yaw_rad"] - a["yaw_rad"], math.tau)), 2))
+            return {"forward_m": round(c*dx + s*dy, 4), "left_m": round(c*dy - s*dx, 4),
+                        "yaw_deg": round(math.degrees(math.remainder(b["yaw_rad"] - a["yaw_rad"], math.tau)), 2)}
     return None
 
 
@@ -206,13 +225,13 @@ def head_summary(run, obs):
         raise ValueError("No saved head color image")
     samples = obs["samples"]
     base = samples["base"]
-    return dict(observation_id=obs["observation_id"], issued_time_ns=obs["issued_time_ns"],
-                images=images, recording=status, base=base, from_start=relative_pose(run, base),
-                samples={k: dict(valid=v["valid"], capture_time_ns=v["capture_time_ns"],
+    return {"observation_id": obs["observation_id"], "issued_time_ns": obs["issued_time_ns"],
+                "images": images, "recording": status, "base": base, "from_start": relative_pose(run, base),
+                "samples": {k: dict(valid=v["valid"], capture_time_ns=v["capture_time_ns"],
                                  **({"tool": v["values"]["tool"]} if v["valid"] and "tool" in v["values"] else {}))
                          for k, v in samples.items() if k != "base"},
-                resources=[{k: v for k, v in r.items() if k not in ("retained", "joints", "controller")}
-                           for r in obs["resources"]])
+                "resources": [{k: v for k, v in r.items() if k not in ("retained", "joints", "controller")}
+                           for r in obs["resources"]]}
 
 
 def owned_session(run, client, description):
@@ -262,8 +281,8 @@ def session_command(run, note, command, client, desc):
             check_run(run, desc)
         call = client.close_session if command == "close" else client.renew_session
     session = recorded_call(run, note, ["session", command], call)
-    save(run / "session.json", dict(boot_id=desc.boot_id, context_id=session.context_id,
-                                    session_id=session.session_id, state=session.state))
+    save(run / "session.json", {"boot_id": desc.boot_id, "context_id": session.context_id,
+                                    "session_id": session.session_id, "state": session.state})
     if session.context_id != desc.context_id:
         raise SystemExit("Session context changed. Hold and inspect.")
     return session
@@ -291,7 +310,7 @@ def stop_and_confirm(run, reason, *, client=None):
         stop = guard.latch(run, reason)
     except OSError as exc:
         # An unwritable log directory must not suppress a stop.
-        stop = dict(id=None, latched=False, reason=reason, confirmed=False, storage_error=str(exc))
+        stop = {"id": None, "latched": False, "reason": reason, "confirmed": False, "storage_error": str(exc)}
     try:
         if client is None:
             saved = guard.read(run / "session.json")
@@ -363,11 +382,11 @@ def cancel_pending(run, reason):
             if current.session_id != c.target.session_id or current.state != "accepted" or current.activated_time_ns:
                 continue
             result = recorded_call(run, reason, ["goal", "cancel", goal_id],
-                                   lambda: c.cancel_goal(goal_id))
-            cancelled.append(dict(id=goal_id, state=result.state, activated=result.activated_time_ns is not None))
+                                   partial(c.cancel_goal, goal_id))
+            cancelled.append({"id": goal_id, "state": result.state, "activated": result.activated_time_ns is not None})
         latest = identity(c)
-        return dict(requested=cancelled, active=sorted({r.activity for r in latest.resources if r.activity}),
-                    queued=sorted({g for r in latest.resources for g in r.queued}))
+        return {"requested": cancelled, "active": sorted({r.activity for r in latest.resources if r.activity}),
+                    "queued": sorted({g for r in latest.resources for g in r.queued})}
 
 
 def pause_after_current(run, reason):
@@ -453,12 +472,13 @@ def batch(run, note, commands, *, execute=False, after=None, head=False, wait=Fa
         for words, action in items:
             preview = GoalSpec(action=action, after_goal_id=after)
             args = words + (["--after", after] if after else []) + ["--dry-run"]
-            reply = recorded_call(run, note, args, lambda: c.validate(goal=preview),
+            reply = recorded_call(run, note, args, partial(c.validate, goal=preview),
                                   spec=preview.model_dump(mode="json", exclude_none=True))
             if not reply.valid:
                 raise SystemExit(f"Invalid goal: {words}")
             if not execute:
-                print(json.dumps(dict(valid=True, command=words, action=action.model_dump(mode="json", exclude_none=True))))
+                print(json.dumps({"valid": True, "command": words,
+                                  "action": action.model_dump(mode="json", exclude_none=True)}))
         if execute:
             guard.admit(run, generation)
             if not owned:
@@ -466,8 +486,8 @@ def batch(run, note, commands, *, execute=False, after=None, head=False, wait=Fa
             session_id = c.target.session_id
             accepted = []
             try:
-                guard.write(run / "intent.json", dict(time_ns=time.time_ns(), purpose=note,
-                            commands=[words for words, _ in items], after=after))
+                guard.write(run / "intent.json", {"time_ns": time.time_ns(), "purpose": note,
+                            "commands": [words for words, _ in items], "after": after})
                 for words, action in items:
                     check_run(run, d)
                     guard.admit(run, generation)
@@ -475,7 +495,7 @@ def batch(run, note, commands, *, execute=False, after=None, head=False, wait=Fa
                     args = words + (["--after", after] if after else []) + ["--async"]
                     goal = recorded_call(
                         run, note, args,
-                        lambda: c.submit_goal(action, request_id=request_id, after_goal_id=after,
+                        partial(c.submit_goal, action, request_id=request_id, after_goal_id=after,
                                               context_id=d.context_id, session_id=session_id),
                         request_id=request_id, session_id=session_id, action=action.model_dump(mode="json"),
                     )
@@ -483,14 +503,14 @@ def batch(run, note, commands, *, execute=False, after=None, head=False, wait=Fa
                     guard.admit(run, generation)
                     if wait:
                         goal = recorded_call(run, note, ["goal", "inspect", goal.goal_id, "--wait"],
-                                             lambda: c.wait_goal(goal.goal_id))
+                                             partial(c.wait_goal, goal.goal_id))
                         print(goal.model_dump_json(), flush=True)
                         if goal.state != "succeeded" or not goal.result or goal.result.stop_confirmed is False:
                             stop_and_confirm(run, "Failed or unconfirmed blocking goal", client=c)
                             return 1
                         continue
-                    print(json.dumps(dict(goal_id=goal.goal_id, after=after, state=goal.state,
-                                          session_id=session_id, command=words)), flush=True)
+                    print(json.dumps({"goal_id": goal.goal_id, "after": after, "state": goal.state,
+                                          "session_id": session_id, "command": words}), flush=True)
                     if goal.state not in ("accepted", "executing", "finishing", "succeeded"):
                         raise RuntimeError(f"Goal {goal.goal_id} returned {goal.state}")
                     after = goal.goal_id
@@ -513,15 +533,15 @@ def readbacks(run, reads, client, tail, *, preview=False):
         if words[0] == "observe-latest":
             result = observe_latest(run)
         elif words[0] == "status":
-            result = dict(recording=recording_status(run), interlock=guard.state())
+            result = {"recording": recording_status(run), "interlock": guard.state()}
         elif words[2] == "tail" and preview:
-            result = dict(preview=True, submitted=False)
+            result = {"preview": True, "submitted": False}
         else:
             goal_id = tail if words[2] == "tail" else words[2]
             goal = recorded_call(run, "Inspect without waiting", ["goal", "inspect", goal_id],
-                                 lambda: client.goal(goal_id))
+                                 partial(client.goal, goal_id))
             result = goal.model_dump(mode="json", include={"goal_id", "state", "result"})
-        print(json.dumps(dict(tool=words, result=result)), flush=True)
+        print(json.dumps({"tool": words, "result": result}), flush=True)
     return 0
 
 
@@ -622,7 +642,7 @@ def step(run, note, args, *, head=False):
                 return 0
             if reply.get("valid") is not True:
                 raise ValueError("Goal did not validate")
-            print(json.dumps(dict(valid=True, action=reply["contract"]["action"])), flush=True)
+            print(json.dumps({"valid": True, "action": reply["contract"]["action"]}), flush=True)
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
             print(result.stdout, end="")
             print(f"Hold and inspect the recorded reply: {exc}", file=sys.stderr)
